@@ -347,6 +347,39 @@ applies; the cost is one parse per call (about 1 ms for a small document). It
 returns `false` for trees that were not parsed from bytes, and leaves the tree
 untouched when the restyled document fails to parse.
 
+### Command-line tool: `svg2png`
+
+Optional, and off by default so that a consumer that only links the library does
+not need zlib or an install step for the tool:
+
+```sh
+cmake -S resvgcpp -B build -DRESVGCPP_BUILD_TOOLS=ON -DRESVGCPP_INSTALL_TOOLS=ON
+```
+
+It builds `svg2png`, a small front end over the C API:
+
+```sh
+svg2png in.svg                       # -> in.png
+svg2png in.svg out.png
+svg2png in.svg out.png -w 512        # height follows the aspect ratio
+svg2png in.svg out.png -w 512 -h 256 # exact size
+svg2png in.svg out.png --style theme.css
+svg2png --dir art/ --out png/ --style theme.css
+svg2png --dir art/ --out png/ --recursive --style theme.css
+```
+
+`--style` restyles each document with `resvg_tree_apply_stylesheet`;
+`--style-at-parse` uses the upstream `resvg_options_set_stylesheet` instead. The
+two agree unless a document has its own `<style>` with a rule of equal
+specificity, in which case the document wins in both. `--fonts <dir>` loads the
+font files in a directory, `--system-fonts` adds the system ones, and
+`--serif`/`--sans-serif`/`--cursive`/`--fantasy`/`--monospace` pin the family
+mapping for reproducible output.
+
+For a directory, the relative layout is preserved under `--out`, and
+`.svg`/`.svgz` files are picked up. Image size comes from the document unless
+`-w`/`-h` override it.
+
 ### Installing
 
 ```sh

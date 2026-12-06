@@ -12,6 +12,15 @@ records what a consumer of the library sees.
 
 ### Added
 
+- **`svg2png`, an optional command-line converter.** `-DRESVGCPP_BUILD_TOOLS=ON`
+  builds it (off by default, so linking the library does not pull in zlib for a
+  tool); `-DRESVGCPP_INSTALL_TOOLS=ON` installs it. It converts one file or a
+  whole directory (`--dir`, `--recursive`), resizes (`-w`/`-h`, one of them keeps
+  the aspect ratio), applies a stylesheet (`--style`, or `--style-at-parse` for
+  the upstream parse-time path), loads fonts from a directory or the system, and
+  can pin the generic font families for reproducible output. Its PNG output is
+  byte-identical to the reference renderer's over the whole corpus.
+
 - **Dynamic styling.** `resvg_tree_apply_stylesheet(tree, css)` and the C++
   equivalent `usvg::Tree::apply_style_sheet(css)` restyle an already parsed
   document, so one parse can be rendered with several stylesheets - the same
