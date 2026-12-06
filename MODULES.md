@@ -1,0 +1,251 @@
+# Module reference
+
+Every Rust crate that `resvg` needs has one C++ module in `resvgcpp/` with the
+same directory name. Inside a module the layout mirrors the crate:
+`<crate>/src/<file>.cpp` is the port of the upstream crate's `<crate>/src/<file>.rs`.
+
+Each port was produced from a pinned upstream release: a git checkout at a
+specific commit, or a crates.io tarball with a recorded SHA-256. The version
+numbers below are those pins, so a ported file can always be diffed against the
+exact upstream source it mirrors.
+
+Status vocabulary:
+
+* **ported** — implemented in C++ and equivalence-verified
+* **ported (harness)** — implemented and verified against the Rust original by a
+  dedicated harness in `test/`
+* **linked** — not ported; the upstream C/C++ library is linked instead
+* **partial** — the parts the corpus exercises are ported; the rest is stubbed or
+  documented as unreachable
+
+## `tiny-skia-path`
+
+Source: crate `tiny-skia-path` v0.12.0 (repo `linebender/tiny-skia`, subdirectory `path/`).
+
+Ported: path geometry and segments, `PathBuilder`, transforms, `Rect`/`Size`/
+`IntRect`, the stroker, dash handling, scalar and wide-vector maths
+(`f32x2_t`, `f32x4_t` as scalar shims — documented deviation).
+
+Status: **ported**. This is the foundation every other module builds on.
+
+## `tiny-skia`
+
+Source: crate `tiny-skia` v0.12.0.
+
+Ported: pixmaps, blending, the scanline rasteriser (anti-aliased and not),
+gradients, patterns, masks, the painter, path geometry helpers.
+
+Status: **ported**. The wide/SIMD types are scalar shims (`wide/` in Rust); the
+arithmetic matches because the shims reproduce the same operation order.
+
+## `svgtypes`
+
+Source: crate `svgtypes` (resvg workspace).
+
+Ported: colour, length, number, transform, path data, paint, viewBox, font
+shorthand, aspect ratio, and the rest of the SVG value parsers.
+
+Status: **ported**.
+
+## `roxmltree`
+
+Source: crate `roxmltree` 0.21.1.
+
+Ported: the XML tokenizer, the tree builder, namespaces, entities, and the
+`Document`/`Node`/`Attribute` API. Two behaviours are load-bearing and were fixed
+during the port: XML line-ending normalisation (`\r\n` → `\n`) and attribute value
+normalisation.
+
+Status: **ported**.
+
+## `simplecss`
+
+Source: crate `simplecss` 0.2.2.
+
+Ported: the stylesheet parser, selectors, and the specificity/ordering model.
+The selector tokenizer is a full port, including the rule that an unsupported
+pseudo-class discards the whole selector (rather than ignoring just that part).
+
+Status: **ported**.
+
+## `filtra_types`, `filtra_core`, `filtra_kernels`, `filtra`
+
+Source: crate `filtra` (repo `LaurenzV/filtra`, crates in the matching subdirectories).
+
+Ported: all filter primitives, the planner and the executor, and every kernel
+(blur, colour matrices, convolution, morphology, lighting, turbulence, …).
+
+The Rust crate ships SIMD kernels (AVX2/NEON) plus scalar fallbacks and asserts
+they agree; the port implements the scalar kernels only. Verified by comparing
+the port against the crate on identical inputs: **105/105 byte-identical** across
+21 primitives and five image sizes.
+
+Status: **ported (harness)**.
+
+## `data-url`
+
+Source: crate `data-url` 0.3.2.
+
+Ported: `data:` URL parsing and base64/percent decoding.
+
+Status: **ported**.
+
+## `imagesize`
+
+Source: crate `imagesize` 0.15.0.
+
+Ported: header sniffing for the raster formats `resvg` accepts.
+
+Status: **ported**.
+
+## `fontdb`
+
+Source: crate `fontdb` 0.24.0.
+
+Ported: the font database, face parsing, family/style handling, CSS-style
+matching, and directory loading. `load_system_fonts` follows the Rust
+`windows`/`macos`/`linux`(no-fontconfig) branches.
+
+Status: **ported**.
+
+## `read-fonts`
+
+Source: crate `read-fonts` 0.47.0.
+
+Ported: the SFNT directory, `head`/`hhea`/`hmtx`/`maxp`/`OS/2`/`post`/`vhea`/
+`vmtx` metrics tables, `cmap` (formats 0/2/4/6/8/10/12/13/14/15), `glyf`/`loca`,
+and the CBLC/CBDT bitmap tables.
+
+Status: **ported (harness)**. The `cmap` and `glyf` layers were verified with
+dedicated harnesses over all corpus fonts.
+
+## `skrifa`
+
+Source: crate `skrifa` 0.50.0.
+
+Ported: only the surface `usvg` uses — font metrics, style metrics, the charmap,
+outline drawing, and bitmap strikes. `COLR`/`SVG` glyph tables are not ported
+(no corpus font has them; Rust returns `None` for the same fonts).
+
+Status: **ported (harness)**.
+
+## `harfrust`
+
+Source: crate `harfrust` 0.16.1.
+
+**Linked, not ported.** The Rust crate states "Matches HarfBuzz 15.2.0", and this
+port links HarfBuzz 15.2.0 configured in font units (`hb_font_set_scale(upem,
+upem)`), which is exactly what `harfrust::Scale::default()` does. Clusters are
+byte offsets because the port uses `hb_buffer_add_utf8`.
+
+Status: **linked**. See `PORTING_PLAN.md` for the plan to port it.
+
+## `unicode-bidi`
+
+Source: crate `unicode-bidi` 0.3.18.
+
+Ported: the full UAX #9 algorithm as the crate structures it — explicit levels,
+weak/neutral resolution, bracket pairs, level runs, and reordering. Byte-indexed
+like the crate.
+
+Status: **ported (harness)**. Verified over 1.1 M lines.
+
+## `unicode-script`, `unicode-vo`
+
+Source: crates `unicode-script` 0.5.8 and `unicode-vo` 0.1.0.
+
+Ported: the property tables (generated mechanically from the crate sources) and
+the lookup functions `usvg` uses.
+
+Status: **ported (harness)**. Verified over the whole Unicode code space.
+
+## `kurbo`
+
+Source: crate `kurbo` 0.13.1.
+
+Ported: `Point`, `Vec2`, `Line`, `QuadBez`, `CubicBez` and the arc-length
+parameterisation (`arclen`, `inv_arclen`, `solve_itp`) — the only surface
+`usvg`'s text-on-path code uses.
+
+Status: **ported (harness)**. 26/30 cases bit-identical; 4 differ by 1–2 ULP in
+`inv_arclen` only (documented in `PORTING_STATUS.md`).
+
+## `zune-jpeg`
+
+Source: crates `zune-jpeg` 0.5.15 and `zune-core` 0.5.1.
+
+Ported: the bit reader, Huffman tables, header parsing, the sequential and
+progressive scan loops, the integer IDCT, the upsamplers and the colour
+conversion. The AVX2 kernels are not ported; zune-jpeg asserts its SIMD and
+scalar kernels produce identical output, and this was confirmed here
+(`DecoderOptions::default()` vs `new_safe()` → 0 differing pixels).
+
+Status: **ported (harness)**. The decoded RGBA buffer is byte-identical to the
+Rust crate for the corpus JPEG.
+
+## `usvg`
+
+Source: crate `usvg` (resvg workspace).
+
+Ported: the full document → tree pipeline — `svgtree` (own tree with resolved
+styles), every `parser/*` module (shapes, style, paint servers, clip paths,
+masks, filters, markers, images, text, `use`, `switch`, the converter), the tree
+types with their bounding-box caches, and the whole text stack (`cache`,
+`layout`, `flatten`, `mod`).
+
+Not ported: `writer.rs` (the tree → SVG serialiser) — out of scope by decision,
+the port only consumes SVG.
+
+Status: **ported**.
+
+## `resvg` → `resvgcpp`
+
+Source: crates `resvg` and `resvg-c-api` (resvg workspace).
+
+Ported: rendering (`render`, `path`, `clip`, `mask`, `filter`, `image`) and the
+complete C API, exported both as a C++ library and as a C ABI
+(`resvg/include/resvgcpp/resvg.h`).
+
+Not ported: `main.rs` (the CLI) — out of scope by decision.
+
+Status: **ported**.
+
+## `third_party`
+
+Source: none in Rust; the Rust crates are `png`, `gif` and (for JPEG) `zune-jpeg`.
+
+`stb_image` (public domain / MIT) decodes PNG and GIF. JPEG goes through the
+ported `zune-jpeg`, so the RGB bytes match the Rust baseline exactly.
+
+Status: **linked**.
+
+## About the process documents
+
+`PORTING_STATUS.md`, `PORTING_PLAN.md` and `RESVG_TEST_SUITE.md` describe how the
+port was produced and verified. They reference the private porting workspace
+(Rust baselines and comparison harnesses) and are kept here for provenance, not
+as usage documentation.
+
+## Known deviations from the Rust source
+
+These are deliberate and documented at the point of use:
+
+* Rust `Result`/`Option` return signatures become `std::optional` / `bool` where
+  C++ has no equivalent, and error enums become tag structs.
+* Keywords (`new`) and colliding names get a `_` suffix (`PathBuilder::new_`).
+* SIMD kernels are implemented as scalar loops with the same operation order.
+* `filtra` `Transform` lives in its own header to break an include cycle.
+* `FontCache::resolved` keys on `usvg::Font` rather than `Arc<ResolvedFont>`.
+
+## Dependency replacements still to be ported
+
+Two dependencies are linked rather than ported, and are the remaining
+"not really a port" items:
+
+1. **HarfBuzz** (`harfrust`). Porting would mean reimplementing a shaping engine
+   of ~1 MB of Rust. Not planned until the rest of the project is stable.
+2. **zlib** (`flate2`). Only used for SVGZ; the algorithm is a stable spec and
+   zlib is available everywhere. Low priority.
+
+Both are isolated behind one module each (`harfrust/`, and the `decompress_svgz`
+function in `usvg`), so replacing them later touches one directory.

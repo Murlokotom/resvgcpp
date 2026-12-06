@@ -1,0 +1,16 @@
+@PACKAGE_INIT@
+
+# resvgcpp: C++20 port of resvg. Exposes the public target
+# `resvgcpp::resvgcpp` (a drop-in replacement for the Rust `resvg` crate and its
+# C API). The ported dependency libraries are exported in the same file.
+
+include(CMakeFindDependencyMacro)
+
+# Text shaping links the system HarfBuzz (the port replaces the Rust `harfrust`
+# crate with the library it mirrors).
+find_dependency(PkgConfig)
+pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
+
+include("${CMAKE_CURRENT_LIST_DIR}/resvgcppTargets.cmake")
+
+check_required_components(resvgcpp)

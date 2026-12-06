@@ -1,0 +1,14 @@
+# The port mirrors the Rust sources, which are LF, so keep them LF everywhere.
+* text=auto eol=lf
+
+*.cpp   text eol=lf
+*.hpp   text eol=lf
+*.h     text eol=lf
+*.c     text eol=lf
+*.md    text eol=lf
+*.txt   text eol=lf
+*.cmake text eol=lf
+*.in    text eol=lf
+
+# Vendored third-party header: keep it exactly as upstream ships it.
+third_party/stb_image.h -text

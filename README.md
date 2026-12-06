@@ -1,0 +1,241 @@
+# resvgcpp
+
+A source-faithful **C++20 port of [resvg](https://github.com/linebender/resvg)** —
+the SVG renderer — together with the full stack of Rust libraries it depends on.
+
+The goal is behavioural parity, not a re-implementation: every Rust file has one
+C++ counterpart that mirrors its control flow, its arithmetic (including integer
+overflow and float rounding) and its edge cases. Parity is measured the hard way:
+the reference renderer (the original Rust `resvg` C API) and this port are run
+over the same SVG corpus and the resulting images are compared **pixel by pixel at
+tolerance 0**.
+
+Current status: **1676 / 1676 corpus cases pixel-identical at tol=0**, in both
+Debug and Release builds, with identical error codes on the three negative cases.
+
+## What is ported
+
+| C++ module | Rust crate | Role |
+|---|---|---|
+| `tiny-skia-path` | `tiny-skia-path` | Path geometry, stroking, dashing |
+| `tiny-skia` | `tiny-skia` | Rasterisation, gradients, patterns, clipping |
+| `svgtypes` | `svgtypes` (resvg workspace) | SVG value parsers |
+| `roxmltree` | `roxmltree` | XML parser |
+| `simplecss` | `simplecss` | CSS parser |
+| `filtra_types`, `filtra_core`, `filtra_kernels`, `filtra` | `filtra` | SVG filter engines |
+| `data-url` | `data-url` | `data:` URL decoding |
+| `imagesize` | `imagesize` | Raster image size probing |
+| `fontdb` | `fontdb` | Font database and matching |
+| `read-fonts` | `read-fonts` | OpenType table reading |
+| `skrifa` | `skrifa` | Font metrics, outlines, charmaps, bitmaps |
+| `harfrust` | `harfrust` | Text shaping (links the system HarfBuzz) |
+| `unicode-bidi` | `unicode-bidi` | UAX #9 bidirectional algorithm |
+| `unicode-script` | `unicode-script` | Script property |
+| `unicode-vo` | `unicode-vo` | Vertical orientation property |
+| `kurbo` | `kurbo` | Bézier arc-length maths for text on a path |
+| `zune-jpeg` | `zune-jpeg` + `zune-core` | JPEG decoder |
+| `usvg` | `usvg` | SVG tree construction, layout, text |
+| `resvg` → `resvgcpp` | `resvg` + `resvg-c-api` | Rendering and the C API |
+| `third_party` | `png`, `gif` crates | Raster decoding via `stb_image` |
+
+Every Rust baseline lives in the porting workspace, which records its upstream
+URL and the exact commit or crates.io checksum. The port is a 1:1 mirror, so a
+`.cpp` file here can always be traced back to the upstream `.rs` file it ports.
+
+Two dependencies are **linked, not ported**, because a faithful port would dwarf
+the rest of the project and the upstream library is bit-compatible:
+
+* **HarfBuzz 15.2.0** for text shaping. The Rust `harfrust` crate documents itself
+  as "Matches HarfBuzz 15.2.0", so linking the same library is the exact analogue.
+* **zlib** for SVGZ decompression.
+
+See `PORTING_PLAN.md` for the plan to replace these with first-party ports.
+
+## Building
+
+Requirements:
+
+* CMake ≥ 3.20
+* A C++20 compiler (GCC 11+, Clang 14+, MSVC 19.30+)
+* pkg-config and HarfBuzz development files
+* zlib
+
+```sh
+cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+On Windows the project is developed against **MSYS2 UCRT64**; put
+`C:\msys64\ucrt64\bin` on `PATH` so CMake finds pkg-config, HarfBuzz and zlib.
+
+### Library type
+
+Two independent switches:
+
+| Variable | Values | Meaning |
+|---|---|---|
+| `BUILD_SHARED_LIBS` | `OFF` (default) / `ON` | Type of the **internal** dependency libraries |
+| `RESVGCPP_LIBRARY_TYPE` | `STATIC` (default) / `SHARED` / `MODULE` | Type of the **public** `resvgcpp` library |
+
+They are separate so a static `resvgcpp` can sit on shared internals and vice
+versa.
+
+```sh
+# Everything static
+cmake -S resvgcpp -B build -DBUILD_SHARED_LIBS=OFF -DRESVGCPP_LIBRARY_TYPE=STATIC
+
+# One shared library containing the whole port
+cmake -S resvgcpp -B build -DBUILD_SHARED_LIBS=ON  -DRESVGCPP_LIBRARY_TYPE=SHARED
+```
+
+### Tests
+
+The comparison suite is not part of this repository: it needs the Rust reference
+renderer and the SVG corpora, both of which live in the porting workspace next to
+this tree. Building this project on its own (`cmake -S . -B build`) therefore
+builds the libraries only.
+
+In the workspace, a top-level `CMakeLists.txt` adds the test tree and
+`-DRESVGCPP_BUILD_TESTS=ON` (the default) builds the harnesses as well.
+
+## Using it
+
+The install exposes **every** ported library as its own target, so a consumer can
+take just the part it needs. `resvgcpp::resvgcpp` is the aggregate: it links
+`usvg`, `tiny-skia` and `filtra`, and provides the renderer and the C API.
+
+| Target | Contents |
+|---|---|
+| `resvgcpp::resvgcpp` | The renderer + the C API (links the three below) |
+| `resvgcpp::usvg` | SVG → tree: parsing, CSS, text layout |
+| `resvgcpp::tiny-skia` | Rasteriser (pixmaps, paths, gradients, blurs) |
+| `resvgcpp::tiny-skia-path` | Path geometry, stroking, dashing |
+| `resvgcpp::filtra`, `::filtra_core`, `::filtra_kernels`, `::filtra_types` | SVG filter engine |
+| `resvgcpp::svgtypes` | SVG value parsers (colours, lengths, transforms, …) |
+| `resvgcpp::roxmltree`, `::simplecss` | XML and CSS parsers |
+| `resvgcpp::fontdb`, `::read-fonts`, `::skrifa`, `::harfrust` | Fonts and text shaping |
+| `resvgcpp::unicode-bidi`, `::unicode-script`, `::unicode-vo`, `::kurbo` | Text support |
+| `resvgcpp::zune-jpeg`, `::imagesize`, `::data_url`, `::stb_image` | Raster decoding |
+
+### All libraries at once (C++)
+
+```cmake
+find_package(resvgcpp REQUIRED)
+
+add_executable(app main.cpp)
+target_link_libraries(app PRIVATE resvgcpp::resvgcpp)
+```
+
+```cpp
+#include "usvg/src/tree/mod.hpp"
+#include "resvg/src/render.hpp"
+```
+
+### Just one library
+
+Headers are installed in a mirrored tree, so include paths look the same as in
+the sources:
+
+```cmake
+find_package(resvgcpp REQUIRED)
+
+# Only the rasteriser, without usvg or the renderer.
+add_executable(raster raster.cpp)
+target_link_libraries(raster PRIVATE resvgcpp::tiny-skia)
+```
+
+```cpp
+#include "tiny-skia/src/pixmap.hpp"
+#include "tiny-skia/src/painter.hpp"
+#include "tiny-skia-path/src/rect.hpp"
+
+auto pixmap = tiny_skia::Pixmap::new_(64, 64);
+tiny_skia::Paint paint;
+paint.set_color_rgba8(0x20, 0x60, 0xC0, 0xFF);
+auto rect = tiny_skia_path::Rect::from_xywh(0, 0, 64, 64);
+pixmap->as_mut().fill_path(tiny_skia_path::PathBuilder::from_rect(*rect), paint,
+                           tiny_skia::FillRule::Winding,
+                           tiny_skia_path::Transform::identity(), nullptr);
+```
+
+### C
+
+The C API is a drop-in replacement for the upstream `resvg.h`.
+
+```cmake
+find_package(resvgcpp REQUIRED)
+
+add_executable(app main.c)
+target_link_libraries(app PRIVATE resvgcpp::resvgcpp)
+```
+
+```c
+#include <resvgcpp/resvg.h>
+
+resvg_options *opt = resvg_options_create();
+resvg_options_load_system_fonts(opt);
+
+resvg_render_tree *tree = NULL;
+resvg_error err = resvg_parse_tree_from_file("image.svg", opt, &tree);
+/* ... resvg_render(tree, transform, width, height, pixmap) ... */
+```
+
+### Installing
+
+```sh
+cmake --install build --prefix /usr/local
+```
+
+installs the libraries, the full header tree, and a CMake package config so
+`find_package(resvgcpp)` works from other projects.
+
+```
+<prefix>/
+  bin/                        DLLs on Windows
+  lib/                        static or shared libraries
+  lib/cmake/resvgcpp/         resvgcppConfig.cmake, resvgcppTargets.cmake
+  include/resvgcpp/resvg.h    the public C header
+  include/resvgcpp/<crate>/src/   one mirrored tree per ported crate
+  share/doc/resvgcpp/         README, CHANGELOG, licences
+```
+
+The mirrored layout matters: 17 crates provide a `src/lib.hpp` and 15 a
+`src/mod.hpp`, so a flat include directory would either collide or lose files.
+Keeping `<crate>/src/` also makes the `../../sibling/src/x.hpp` includes resolve
+exactly as they do in the source tree.
+
+## Project layout
+
+```
+resvgcpp/
+  CMakeLists.txt        top-level build, options, install rules
+  cmake/                package config template
+  CHANGELOG.md
+  LICENSE-MIT, LICENSE-APACHE
+  <crate>/              one directory per ported Rust crate
+    src/                the ported sources (also the public headers)
+  resvg/
+    include/resvgcpp/   the public C header
+    src/                the renderer and the C API implementation
+```
+
+The directory names and the file names inside them mirror the Rust crates and
+modules one-to-one, so `usvg/src/parser/text.cpp` is the port of the Rust crate's
+`usvg/src/parser/text.rs`.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| `README.md` | This file: build, install, and using the libraries |
+| `CHANGELOG.md` | Release history |
+| `MODULES.md` | Per-crate detail: what was ported, what is linked, what is stubbed |
+| `STRUCTURE.md` | Build graph, targets, include layout, install tree |
+| `AGENTS.md` | Rules for contributing to the port |
+| `PORTING_STATUS.md` | Per-module verification notes |
+| `PORTING_PLAN.md` | Roadmap of what remains linked rather than ported |
+
+## Licence
+
+The ported code derives from MIT/Apache-2.0 licensed Rust crates; this project is
+dual-licensed under the same terms. See `LICENSE-MIT` and `LICENSE-APACHE`.
