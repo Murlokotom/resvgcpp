@@ -313,6 +313,21 @@ void resvg_tree_destroy(resvg_render_tree* tree) {
     delete tree;
 }
 
+int32_t resvg_tree_apply_stylesheet(resvg_render_tree* tree, const char* content) {
+    if (!tree || !content) return RESVG_OK;
+
+    std::string_view css;
+    if (!cstr_to_str(content, css)) return RESVG_OK;
+
+    // Port of usvg's UTF-8 check for string inputs: the C API takes UTF-8, and
+    // the parser would otherwise index into a byte sequence that is not valid.
+    if (!usvg::is_valid_utf8(reinterpret_cast<const uint8_t*>(css.data()), css.size())) {
+        return RESVG_ERROR_NOT_AN_UTF8_STR;
+    }
+
+    return tree->tree.apply_style_sheet(css) ? RESVG_OK : RESVG_ERROR_PARSING_FAILED;
+}
+
 static tiny_skia::Transform to_tiny_skia(const resvg_transform& t) {
     return tiny_skia::Transform::from_row(t.a, t.b, t.c, t.d, t.e, t.f);
 }

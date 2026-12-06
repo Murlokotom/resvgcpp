@@ -358,6 +358,29 @@ struct Tree {
                                                 const Options& opt,
                                                 ErrorKind* error_kind = nullptr);
 
+    // ---- Dynamic styling (not part of the Rust crate) ----
+    //
+    // Applies a CSS stylesheet to an already parsed tree, the way lunasvg's
+    // `Document::applyStyleSheet` does: parse once, restyle, render, restyle
+    // again. rust-libs/usvg has no equivalent, so this is a deliberate
+    // extension; it is implemented by re-running the normal parse with the
+    // accumulated stylesheets injected as `Options::style_sheet` (see
+    // `apply_style_sheet` in parser/mod.cpp).
+    //
+    // Every call *adds* a stylesheet: a later sheet overrides an earlier one
+    // for equal specificity (the `!important` and specificity rules of CSS are
+    // applied by simplecss across the accumulated text, in order). Passing an
+    // empty string clears every applied sheet and rebuilds the original tree.
+    //
+    // Returns false when the tree was not built from source text
+    // (`from_xmltree`), or when re-parsing fails; the tree is unchanged then.
+    bool apply_style_sheet(std::string_view css);
+
+    // The stylesheets applied so far, in application order. Empty when none.
+    const std::vector<std::string>& applied_style_sheets() const {
+        return applied_style_sheets_;
+    }
+
     // Port of tree/mod.rs Tree::node_by_id: returns a renderable node by ID
     // (nullptr when id is empty or not found).
     const Node* node_by_id(std::string_view id) const;
@@ -365,6 +388,15 @@ struct Tree {
     // Port of tree/mod.rs Tree::collect_paint_servers: append all paint servers
     // used by the tree (deduplicated by pointer identity).
     void collect_paint_servers();
+
+private:
+    // The original SVG bytes and the options they were parsed with. Needed to
+    // rebuild the tree for `apply_style_sheet`; empty for trees that were not
+    // parsed from bytes. `shared_ptr` because `Options` is only forward-declared
+    // here and because a copy is not cheap (font database, resolvers).
+    std::string source_;
+    std::shared_ptr<Options> source_options_;
+    std::vector<std::string> applied_style_sheets_;
 };
 
 } // namespace usvg

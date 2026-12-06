@@ -8,6 +8,29 @@ The porting process itself (Rust baselines, per-module status, comparison with t
 reference renderer) is tracked in the private porting workspace; this file only
 records what a consumer of the library sees.
 
+## [0.3.0] - 2026-12-06
+
+### Added
+
+- **Dynamic styling.** `resvg_tree_apply_stylesheet(tree, css)` and the C++
+  equivalent `usvg::Tree::apply_style_sheet(css)` restyle an already parsed
+  document, so one parse can be rendered with several stylesheets - the same
+  workflow as lunasvg's `Document::applyStyleSheet`. Each call adds a sheet, a
+  later one overrides an earlier one at equal specificity, `!important` and
+  specificity behave as during a normal parse, and an empty string clears every
+  applied sheet. This is an extension over the Rust C API.
+
+### Fixed
+
+- **`resvg_options_set_stylesheet` did nothing.** The port stored
+  `Options::style_sheet` but `svgtree::Document::parse` did not take an injected
+  stylesheet, so the value never reached the CSS resolver. It is now threaded
+  through the way the Rust original does it (`resolve_css` parses the injected
+  sheet first, then the document's own `<style>` elements, so internal rules win
+  at equal specificity). Verified pixel-identical to the reference renderer with
+  injected sheets, including `!important`, specificity and combinators.
+- `Options::max_depth` is now honoured during parsing as well.
+
 ## [0.2.0] - 2026-12-06
 
 A performance release. The rendered output is unchanged: the whole corpus is

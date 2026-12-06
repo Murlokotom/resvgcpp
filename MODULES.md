@@ -238,6 +238,11 @@ These are deliberate and documented at the point of use:
 * SIMD kernels are implemented as scalar loops with the same operation order.
 * `filtra` `Transform` lives in its own header to break an include cycle.
 * `FontCache::resolved` keys on `usvg::Font` rather than `Arc<ResolvedFont>`.
+* `usvg::Tree::apply_style_sheet` (and `resvg_tree_apply_stylesheet` in the C
+  API) has no Rust equivalent: it restyles an already parsed tree the way
+  lunasvg's `Document::applyStyleSheet` does, by re-parsing with the accumulated
+  sheets injected as `Options::style_sheet`. Trees from `from_xmltree` cannot be
+  restyled and return `false`.
 
 ## Dependency replacements still to be ported
 

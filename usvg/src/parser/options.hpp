@@ -56,6 +56,11 @@ struct Options {
     TextRendering text_rendering = TextRendering::OptimizeLegibility;
     ImageRendering image_rendering = ImageRendering::OptimizeQuality;
     Size default_size = Size::from_wh(100.0f, 100.0f).value();
+    /// CSS parsed before the document's own `<style>` elements, so internal
+    /// rules win at equal specificity (the precedence `rsvg-convert` uses).
+    /// Port of `Options::style_sheet`; the C API sets it with
+    /// `resvg_options_set_stylesheet`. For restyling an already parsed tree see
+    /// `Tree::apply_style_sheet`.
     std::optional<std::string> style_sheet;
     uint32_t max_depth = DEFAULT_MAX_DEPTH;
     ImageHrefResolver image_href_resolver = ImageHrefResolver::make_default();

@@ -5,7 +5,9 @@
 
 namespace usvg::svgtree {
 
-std::optional<Document> parse(roxmltree::Document& xml);
+std::optional<Document> parse(roxmltree::Document& xml,
+                              const std::optional<std::string>& injected_stylesheet,
+                              uint32_t max_depth);
 
 // Port of parse.rs find_circular_references: returns the (NodeId, AId) pairs
 // whose reference closes a cycle; stored in Document::circular_references and

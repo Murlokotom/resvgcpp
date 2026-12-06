@@ -291,6 +291,45 @@ resvg_error err = resvg_parse_tree_from_file("image.svg", opt, &tree);
 /* ... resvg_render(tree, transform, width, height, pixmap) ... */
 ```
 
+### Dynamic styling
+
+One document can be rendered with different CSS without being parsed again, in
+the spirit of lunasvg's `Document::applyStyleSheet`. This is an extension over
+the Rust C API, which only styles at parse time (`resvg_options_set_stylesheet`).
+
+```c
+resvg_render_tree *tree = NULL;
+resvg_parse_tree_from_data(svg, svg_len, opt, &tree);
+
+resvg_tree_apply_stylesheet(tree, summer_css);
+resvg_render(tree, resvg_transform_identity(), w, h, summer_pixels);
+
+resvg_tree_apply_stylesheet(tree, winter_css);
+resvg_render(tree, resvg_transform_identity(), w, h, winter_pixels);
+
+resvg_tree_apply_stylesheet(tree, "");   /* back to the original document */
+```
+
+Each call **adds** a stylesheet. A later sheet overrides an earlier one at equal
+specificity, so the two renders differ; `!important` and specificity are honoured
+exactly as during a normal parse, and an inline `style` attribute still wins over
+a plain rule. An empty string clears everything applied so far.
+
+From C++ the same is available on the parsed tree:
+
+```cpp
+#include "usvg/src/tree/mod.hpp"
+
+usvg::Tree tree = *usvg::Tree::from_str(svg_text, options);
+tree.apply_style_sheet(".sky { fill: #4A90E2; }");
+```
+
+It re-runs the normal parse with the accumulated sheets injected as
+`Options::style_sheet`, so every CSS feature a `<style>` element already supports
+applies; the cost is one parse per call (about 1 ms for a small document). It
+returns `false` for trees that were not parsed from bytes, and leaves the tree
+untouched when the restyled document fails to parse.
+
 ### Installing
 
 ```sh

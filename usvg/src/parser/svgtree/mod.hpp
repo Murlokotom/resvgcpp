@@ -147,7 +147,9 @@ public:
     Node append(NodeData data, uint32_t parent);
     void append_attribute(uint32_t node_id, AId aid, roxmltree::StringStorage value, bool important = false);
 
-    static std::optional<Document> parse(roxmltree::Document& xml);
+    static std::optional<Document> parse(roxmltree::Document& xml,
+                                         const std::optional<std::string>& injected_stylesheet,
+                                         uint32_t max_depth);
 
 private:
     std::vector<NodeData> nodes_;

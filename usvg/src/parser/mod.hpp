@@ -30,4 +30,8 @@ struct Error {
 // Result<Vec<u8>, Error> -> std::nullopt on malformed gzip data.
 std::optional<std::vector<uint8_t>> decompress_svgz(const uint8_t* data, size_t len);
 
+// Port of `std::str::from_utf8` validation (Rust std), used by `from_data` and
+// by callers that hand the port a string of unknown encoding (the C API).
+bool is_valid_utf8(const uint8_t* data, size_t len);
+
 } // namespace usvg
