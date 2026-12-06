@@ -8,6 +8,13 @@
 #include <cstdint>
 #include <limits>
 
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+#if defined(__SSE4_1__)
+#include <smmintrin.h>
+#endif
+
 #include "i32x4_t.hpp"
 #include "u32x4_t.hpp"
 
@@ -141,6 +148,12 @@ struct f32x4 {
     }
 
     f32x4 round() const {
+#if defined(__SSE4_1__)
+        // Rust uses `_mm_round_ps` behind `target_feature = "sse4.1"` and the
+        // software sequence below only as its fallback.
+        return f32x4(std::bit_cast<std::array<float, 4>>(
+            _mm_round_ps(_mm_loadu_ps(v.data()), _MM_FROUND_NO_EXC | _MM_FROUND_TO_NEAREST_INT)));
+#else
         // Scalar fallback port of Rust round() in f32x4_t.rs
         f32x4 to_int = f32x4::splat(1.0f / std::numeric_limits<float>::epsilon());
         u32x4 u({f32_bits(v[0]), f32_bits(v[1]), f32_bits(v[2]), f32_bits(v[3])});
@@ -171,9 +184,17 @@ struct f32x4 {
         y = neg_bit.blend(-y, y);
 
         return no_op_mask.blend(no_op_val, zero_mask.blend(zero_val, y));
+#endif
     }
 
     i32x4 round_int() const {
+#if defined(__SSE2__)
+        // Rust's SSE2 branch is `_mm_cvtps_epi32`; the C++ cast below is its
+        // fallback and is not the same for NaN or out-of-range values, which
+        // the Rust source says does not matter because Skia behaves the same.
+        return i32x4(std::bit_cast<std::array<int32_t, 4>>(
+            _mm_cvtps_epi32(_mm_loadu_ps(v.data()))));
+#else
         f32x4 rounded = round();
         return i32x4({
             static_cast<int32_t>(rounded.v[0]),
@@ -181,15 +202,21 @@ struct f32x4 {
             static_cast<int32_t>(rounded.v[2]),
             static_cast<int32_t>(rounded.v[3]),
         });
+#endif
     }
 
     i32x4 trunc_int() const {
+#if defined(__SSE2__)
+        return i32x4(std::bit_cast<std::array<int32_t, 4>>(
+            _mm_cvttps_epi32(_mm_loadu_ps(v.data()))));
+#else
         return i32x4({
             static_cast<int32_t>(v[0]),
             static_cast<int32_t>(v[1]),
             static_cast<int32_t>(v[2]),
             static_cast<int32_t>(v[3]),
         });
+#endif
     }
 
     f32x4 recip_fast() const {
