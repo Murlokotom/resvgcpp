@@ -51,6 +51,23 @@ forever, even if it is deleted later: forks, caches and crawlers keep it.
 - [ ] Copy the visibility/public URL into the project docs if needed.
 - [ ] Rotate the token if it was handled by hand at any point.
 
+## Credential handling in practice
+
+These are the failure modes actually hit while publishing this repository:
+
+- A stored "user + password" pair may be rejected even when the password is
+  correct, because GitHub no longer accepts account passwords for git over
+  HTTPS. The 401 says nothing about the password being wrong.
+- An OAuth token created by the GitHub CLI (`gh auth login`) is cached for git
+  but **not** available to the REST API by default: `git credential fill`
+  returns it, the API sees no token, and every call fails with 401 until the
+  token is supplied explicitly.
+- Fetching the cached secret into a shell variable and letting it appear in
+  terminal output is enough to compromise it. Treat any token that reached a
+  log, a chat transcript or a process listing as burned and rotate it.
+- Pushing works with the plain HTTPS remote; do **not** put the token into the
+  remote URL, since that writes it into `.git/config`.
+
 ## Guard rails in this repository
 
 - `.gitignore` ignores build trees and local artifacts.
