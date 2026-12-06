@@ -199,6 +199,23 @@ are plain code generation:
 Combined with the above, the render phase over the whole corpus went from
 487 ms to 390 ms (-20%), and the share of cases within 2x from 91.2% to 98.3%.
 
+### Font loading
+
+`fontdb::load_font_file` maps the file instead of reading it, the way the
+reference build's `memmap-fonts` feature does. Reading a 7.3 MB colour-emoji font
+with `fread` took 4.6 ms; mapping it takes 0.06 ms and the tables are faulted in
+only as the parser touches them. The port also stopped copying the face bytes
+into the per-document font cache where Rust shares them.
+
+That was the whole text-parse gap: a single 7.3 MB font cost 6.4 ms per document
+against the reference's 2.8 ms, and now costs 1.8 ms.
+
+| | before | after |
+|---|---:|---:|
+| corpus parse | 1.35x | **1.23x** |
+| text cases parse | 1.71x | **1.40x** |
+| emoji / Japanese cases parse | 8.2x | **1.56x** |
+
 ### Tests
 
 The comparison suite is not part of this repository: it needs the Rust reference

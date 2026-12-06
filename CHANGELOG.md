@@ -20,6 +20,18 @@ records what a consumer of the library sees.
   specificity behave as during a normal parse, and an empty string clears every
   applied sheet. This is an extension over the Rust C API.
 
+### Performance
+
+- **Font files are mapped, not read.** `fontdb::load_font_file` now maps the
+  file (`_WIN32` and POSIX branches), matching the `memmap-fonts` feature the
+  reference build enables. A 7.3 MB colour-emoji font went from 6.4 ms to 1.8 ms
+  per document.
+- The per-document font cache shares the face bytes that `fontdb` already holds
+  instead of copying them, as Rust's `LoadedFont::new` does for in-memory
+  sources.
+- Text parsing improved from 1.71x to 1.40x the reference (parse over the whole
+  corpus: 1.35x -> 1.23x); the emoji and Japanese cases went from 8.2x to 1.56x.
+
 ### Fixed
 
 - **`resvg_options_set_stylesheet` did nothing.** The port stored

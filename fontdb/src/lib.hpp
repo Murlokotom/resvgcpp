@@ -4,8 +4,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -179,6 +181,17 @@ public:
     /// `std::optional<T>`, with `nullopt` when the source cannot be read.
     std::optional<std::vector<uint8_t>> with_face_data(ID id) const;
 
+    /// Port of `Database::with_face_data(id, closure)`: hands the backing bytes
+    /// out by reference, so `Binary`/`SharedFile` sources are not copied.
+    /// Use this instead of `with_face_data` in per-glyph hot paths.
+    void with_face_data_raw(ID id,
+                            const std::function<void(const std::vector<uint8_t>&, uint32_t)>& f) const;
+
+    /// Port of `LoadedFont::new`'s `Source::Binary(data)` arm: returns the bytes
+    /// that already live in memory, without a copy. `nullopt` for a `File`
+    /// source, which the caller then has to read itself.
+    std::optional<std::shared_ptr<const std::vector<uint8_t>>> shared_face_data(ID id) const;
+
     /// Port of `Database::set_*_family`.
     void set_serif_family(std::string name) { family_serif_ = std::move(name); }
     void set_sans_serif_family(std::string name) { family_sans_serif_ = std::move(name); }
@@ -193,7 +206,7 @@ public:
     ID push_face_info(FaceInfo info);
 
 private:
-    void load_fonts_from_file(const std::filesystem::path& path, const std::vector<uint8_t>& data);
+    void load_fonts_from_file(const std::filesystem::path& path, std::span<const uint8_t> data);
     void load_fonts_dir_impl(const std::filesystem::path& dir,
                              std::vector<std::filesystem::path>& seen);
 

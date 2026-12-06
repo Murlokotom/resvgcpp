@@ -54,19 +54,27 @@ FontInstance& LoadedFont::instance(const std::vector<FontVariation>& variations)
 LoadedFont* FontCache::load(fontdb::ID id) {
     auto& slot = loaded_[id];
     if (!slot) {
-        // Port of `LoadedFont::new`: the face data is parsed with
-        // `skrifa::Font::new`, which is `FontRef::from_index` over the bytes.
+        // Port of `LoadedFont::new`: `skrifa::Font::new` for `Binary`/`SharedFile`
+        // shares the buffer that fontdb already holds, and only a `File` source
+        // is read and copied. The port used to copy unconditionally, duplicating
+        // a 7 MB colour-emoji font per document.
         std::optional<LoadedFont> parsed_font;
-        if (auto data = fontdb->with_face_data(id)) {
-            const auto face = fontdb->face_source(id);
-            const uint32_t index = face ? face->second : 0;
+        const auto face = fontdb->face_source(id);
+        const uint32_t index = face ? face->second : 0;
+
+        std::shared_ptr<std::vector<uint8_t>> owned;
+        std::shared_ptr<const std::vector<uint8_t>> shared;
+        if (auto maybe = fontdb->shared_face_data(id)) {
+            shared = std::move(*maybe);
+        } else if (auto data = fontdb->with_face_data(id)) {
+            owned = std::make_shared<std::vector<uint8_t>>(std::move(*data));
+            shared = owned;
+        }
+
+        if (shared) {
             LoadedFont font;
-            // Move the bytes into the cache entry: `FontRef` borrows them, and
-            // `with_face_data` returns a temporary. Keeping only the `FontRef`
-            // left it pointing at freed memory, which read back as
-            // `raw_units_per_em == 0` and made `resolve_font` reject every face.
-            font.data = std::move(*data);
-            const read_fonts::FontData font_data(font.data);
+            font.data = shared;
+            const read_fonts::FontData font_data(*font.data);
             if (const auto parsed = read_fonts::FontRef::from_index(font_data, index)) {
                 font.font = *parsed;
                 parsed_font = std::move(font);
