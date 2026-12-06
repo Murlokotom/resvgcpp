@@ -8,6 +8,58 @@ The porting process itself (Rust baselines, per-module status, comparison with t
 reference renderer) is tracked in the private porting workspace; this file only
 records what a consumer of the library sees.
 
+## [0.2.0] - 2026-12-06
+
+A performance release. The rendered output is unchanged: the whole corpus is
+still pixel-identical to the reference renderer at tolerance 0.
+
+### Added
+
+- `RESVGCPP_SIMD` (`OFF` / `AVX2` / `NATIVE`, default `OFF`) chooses the code
+  generation level for the ported kernels. The reference renderer picks its SIMD
+  backend at run time; this port has a single scalar backend, so the choice is
+  made at build time.
+- `RESVGCPP_LTO` (default `OFF`) turns on interprocedural optimisation. The Rust
+  original is one crate built with intra-crate ThinLTO, so small helpers the
+  port keeps in `.cpp` files are inlined there and are real calls here.
+- `RESVGCPP_SIMD_AVX2` (default `OFF`) replaces the handful of `filtra_kernels`
+  operations that gain most from hand-written intrinsics - the float to RGBA8
+  `pack`, `to_int`, `round` and `mul_q15` - and vectorises the two pixel
+  loaders. Independent of `RESVGCPP_SIMD`: it can be enabled on an otherwise
+  portable build. Requires x86-64.
+
+### Changed
+
+- The `wide` SIMD types and the pixel-sampling helpers are now inline, as the
+  Rust originals are marked `#[inline(always)]`. Without that every operator was
+  a function call, which was the largest single source of the gap.
+- `-fno-math-errno` is applied, so `std::sqrt` becomes `vsqrtps` instead of a
+  `sqrtf` call. The value is correctly rounded either way and was checked
+  identical over 800k inputs including NaN, inf and denormals. This is not
+  `-ffast-math`: no reassociation or FMA contraction is enabled.
+
+### Fixed
+
+- `kurbo::arclen_rec` used `std::min`, which propagates NaN, where Rust's
+  `f64::min` returns the other argument. For a degenerate curve the error
+  estimate became NaN, every accuracy test failed and the recursion ran to
+  `depth >= 20` - about a million quadratures, 84 ms per call, to compute a
+  length of zero. This affected closed text paths.
+
+### Performance
+
+Render phase over the whole corpus, against the Rust reference (median of
+interleaved runs):
+
+| configuration | ratio to Rust | within 2x |
+|---|---:|---:|
+| 0.1.0 | 6.5x | 0.7% |
+| + inline the `wide` types, LTO option | 1.9x | 71% |
+| + AVX2 kernels, pixel loaders, `-fno-math-errno` | **1.16x** | **98.5%** |
+
+Parse improved from 2.3x to 1.3x over the same period. The defaults are
+unchanged and portable; the fastest numbers need the three options above.
+
 ## [0.1.0] - 2026-12-06
 
 First public release.

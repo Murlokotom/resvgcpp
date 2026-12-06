@@ -1,7 +1,7 @@
 ﻿cmake_minimum_required(VERSION 3.20)
 
 project(resvgcpp
-  VERSION 0.1.0
+  VERSION 0.2.0
   DESCRIPTION "C++20 port of resvg (SVG renderer) with its dependency stack"
   LANGUAGES CXX)
 
