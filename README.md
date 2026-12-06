@@ -177,6 +177,28 @@ Filters improve 23% (0.93 -> 0.71 ms median). The share of cases within 3x goes
 from 92.8% to 98.7%. Output is bit-identical: `pack`/`unpack` checked against
 every one of the 2^24 RGBA patterns and `round` against 800k values.
 
+### Pixel loaders
+
+The same switch also covers the two hot pixel loaders, `highp::load_8888` and
+`lowp::load_8888`, which were the top self-samples in every render profile.
+They now read the 32/64 bytes as vectors and extract channels with shifts
+instead of walking the RGBA structs lane by lane; that is 4x faster in
+isolation.
+
+Two small changes are unconditional rather than behind the option, because they
+are plain code generation:
+
+* `-fno-math-errno`, so `std::sqrt` can become `vsqrtps` instead of a `sqrtf`
+  call (112 such calls in the release binary, in the gamma stages, the conical
+  gradients and the lighting kernels). The value is correctly rounded either
+  way and was verified identical over 800k inputs including NaN, inf and
+  denormals. This is not `-ffast-math`, which would also allow reassociation.
+* `highp::unnorm` and `PixmapRef::gather` are inlined, as the Rust originals
+  are.
+
+Combined with the above, the render phase over the whole corpus went from
+487 ms to 390 ms (-20%), and the share of cases within 2x from 91.2% to 98.3%.
+
 ### Tests
 
 The comparison suite is not part of this repository: it needs the Rust reference
