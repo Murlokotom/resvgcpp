@@ -134,6 +134,49 @@ Measured against the same build without LTO, the render phase drops by 22% over
 the whole corpus and 12% on a fixed set of filter-heavy cases. It is off by
 default because it changes every target and lengthens the build.
 
+### Hand-written AVX2 kernels
+
+`RESVGCPP_SIMD` only widens the code generation and lets the compiler vectorise
+the scalar kernels. `RESVGCPP_SIMD_AVX2` is separate: it swaps the handful of
+operations where GCC's own vectorisation is far from the hardware into explicit
+intrinsics inside `filtra_kernels`.
+
+| `RESVGCPP_SIMD_AVX2` | Meaning |
+|---|---|
+| `OFF` (default) | Portable scalar kernels; any compiler and target |
+| `ON` | `simd_avx2.hpp` replaces `pack`/`unpack`, `to_int`, `round` and `mul_q15` |
+
+```sh
+cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release \
+  -DRESVGCPP_SIMD_AVX2=ON          # add -DRESVGCPP_SIMD=AVX2 for the whole port
+```
+
+The two switches are independent on purpose: enabling the AVX2 kernels on an
+otherwise portable build speeds up the filter-heavy cases without requiring
+AVX2 for the rest of the port, and the scalar build stays available for any
+compiler. Requires an x86-64 target; CMake refuses the option elsewhere.
+
+Worth it because these intrinsics are much faster than what GCC generates from
+the scalar loops: `pack` (the float to RGBA8 conversion every kernel ends with)
+12-14x, `to_int` 6-8x, `round` 3.7-4.7x, `mul_q15` 3.4x. Add, multiply, min,
+max and the 16-bit lanes are already emitted as the expected vector
+instructions, so they deliberately stay scalar; an intrinsic version measured
+no faster.
+
+Effect, render phase, median of three interleaved runs:
+
+| build | render | vs Rust |
+|---|---:|---:|
+| Rust reference | 363 ms | 1.00x |
+| portable, no SIMD option | 742 ms | 2.04x |
+| + AVX2 kernels | 604 ms | **1.66x** |
+| `-mavx2`, no kernels | 694 ms | 1.91x |
+| `-mavx2` + kernels | 634 ms | 1.75x |
+
+Filters improve 23% (0.93 -> 0.71 ms median). The share of cases within 3x goes
+from 92.8% to 98.7%. Output is bit-identical: `pack`/`unpack` checked against
+every one of the 2^24 RGBA patterns and `round` against 800k values.
+
 ### Tests
 
 The comparison suite is not part of this repository: it needs the Rust reference

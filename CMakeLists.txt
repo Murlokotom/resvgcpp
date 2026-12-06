@@ -28,6 +28,48 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# Hand-written AVX2 kernels for filtra_kernels
+# ---------------------------------------------------------------------------
+#
+# Independent of RESVGCPP_SIMD, which only chooses the code generation level.
+# These are explicit intrinsics for the handful of places where GCC's own
+# vectorisation of the scalar emulation is far from optimal (the float->RGBA8
+# `pack`, float->int, `round` and `mul_q15`); see filtra_kernels/src/simd_avx2.hpp.
+#
+# OFF keeps the port fully portable: filtra_kernels stays a plain C++ scalar
+# implementation that any compiler can build. Requires an x86-64 compiler.
+option(RESVGCPP_SIMD_AVX2 "Use hand-written AVX2 kernels in filtra_kernels" OFF)
+
+if(RESVGCPP_SIMD_AVX2)
+  if(NOT (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"))
+    message(FATAL_ERROR
+      "RESVGCPP_SIMD_AVX2 needs an x86-64 target (got '${CMAKE_SYSTEM_PROCESSOR}')")
+  endif()
+
+  if(MSVC)
+    set(_resvgcpp_avx2_flags /arch:AVX2)
+  else()
+    set(_resvgcpp_avx2_flags -mavx2 -mfma)
+  endif()
+
+  include(CheckCXXSourceCompiles)
+  set(CMAKE_REQUIRED_FLAGS "${_resvgcpp_avx2_flags}")
+  check_cxx_source_compiles("
+    #include <immintrin.h>
+    int main() {
+      __m256i x = _mm256_set1_epi16(1);
+      __m256i y = _mm256_mulhrs_epi16(x, x);
+      return _mm256_extract_epi16(y, 0);
+    }" RESVGCPP_AVX2_INTRINSICS_OK)
+  unset(CMAKE_REQUIRED_FLAGS)
+
+  if(NOT RESVGCPP_AVX2_INTRINSICS_OK)
+    message(FATAL_ERROR
+      "The compiler cannot build the AVX2 intrinsics with ${_resvgcpp_avx2_flags}")
+  endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
 
