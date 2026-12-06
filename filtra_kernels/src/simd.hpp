@@ -2,178 +2,26 @@
 // C++ deviation: filtra_kernels is written against `fearless_simd`, which
 // selects AVX2/SSE2/NEON at runtime and exposes vectors such as `u8x32`,
 // `u16x16`, `u32x8` and `f32x8`. This port keeps the same per-lane semantics
-// with a scalar `Vec<T, N>` that holds one lane per element, so every kernel
-// performs the same arithmetic without a SIMD backend. `dispatch!` collapses
-// into a plain call (see dispatch.hpp).
+// with a scalar `Vec<T, N>` that holds one lane per element (see
+// simd_types.hpp), so every kernel performs the same arithmetic without a SIMD
+// backend. `dispatch!` collapses into a plain call (see dispatch.hpp).
+//
+// When `FILTRA_KERNELS_AVX2` is defined, the operations that measurably benefit
+// from hand-written intrinsics are replaced by the AVX2 versions in
+// simd_avx2.hpp. Everything else stays scalar-based because GCC already emits
+// the expected vector instructions for it.
 
 #pragma once
 
+#include "simd_types.hpp"
+
+#if defined(FILTRA_KERNELS_AVX2)
+#include "simd_avx2.hpp"
+#endif
+
 #include "pixmap.hpp"
 
-#include <array>
-#include <bit>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <limits>
-#include <utility>
-
 namespace filtra_kernels {
-
-namespace detail {
-
-/// The unsigned type of `T`, or `T` itself for floats.
-template<typename T, bool = std::is_integral_v<T>>
-struct unsigned_of {
-    using type = T;
-};
-
-template<typename T>
-struct unsigned_of<T, true> {
-    using type = std::make_unsigned_t<T>;
-};
-
-} // namespace detail
-
-/// A vector of `N` lanes of `T`, one per element (scalar emulation of a SIMD vector).
-template<typename T, size_t N>
-struct Vec {
-    std::array<T, N> v{};
-
-    /// `x` reduced to the range of `T`, wrapping modulo 2^bits like a SIMD lane.
-    static T wrapping(T x) {
-        if constexpr (std::is_integral_v<T>) {
-            if constexpr (std::is_signed_v<T>) {
-                return static_cast<T>(static_cast<std::make_unsigned_t<T>>(x));
-            } else {
-                return static_cast<T>(x);
-            }
-        } else {
-            return x;
-        }
-    }
-
-    static constexpr Vec splat(T x) {
-        Vec r;
-        r.v.fill(x);
-        return r;
-    }
-
-    static Vec from_slice(const T* p) {
-        Vec r;
-        std::memcpy(r.v.data(), p, N * sizeof(T));
-        return r;
-    }
-
-    static Vec from_array(const std::array<T, N>& a) { return Vec{a}; }
-
-    void store_slice(T* p) const { std::memcpy(p, v.data(), N * sizeof(T)); }
-
-    T& operator[](size_t i) { return v[i]; }
-    const T& operator[](size_t i) const { return v[i]; }
-
-    // Integer arithmetic wraps modulo 2^bits, as SIMD lanes do. Doing it through the unsigned type
-    // keeps the intermediate results from overflowing a promoted `int`.
-    using unsigned_type = typename detail::unsigned_of<T>::type;
-    using U = unsigned_type;
-
-    using value_type = T;
-
-    Vec operator+(const Vec& rhs) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) r.v[i] = wrapping(v[i] + rhs.v[i]);
-        return r;
-    }
-    Vec operator-(const Vec& rhs) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) r.v[i] = wrapping(v[i] - rhs.v[i]);
-        return r;
-    }
-    Vec operator-() const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) r.v[i] = wrapping(static_cast<T>(-v[i]));
-        return r;
-    }
-    Vec operator*(const Vec& rhs) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) {
-            if constexpr (std::is_integral_v<T>) {
-                r.v[i] = static_cast<T>(static_cast<U>(static_cast<U>(v[i]) * static_cast<U>(rhs.v[i])));
-            } else {
-                r.v[i] = v[i] * rhs.v[i];
-            }
-        }
-        return r;
-    }
-    Vec operator/(const Vec& rhs) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) r.v[i] = static_cast<T>(v[i] / rhs.v[i]);
-        return r;
-    }
-    Vec operator&(const Vec& rhs) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) r.v[i] = static_cast<T>(static_cast<U>(v[i]) & static_cast<U>(rhs.v[i]));
-        return r;
-    }
-    Vec operator|(const Vec& rhs) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) r.v[i] = static_cast<T>(static_cast<U>(v[i]) | static_cast<U>(rhs.v[i]));
-        return r;
-    }
-    Vec operator^(const Vec& rhs) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) r.v[i] = static_cast<T>(static_cast<U>(v[i]) ^ static_cast<U>(rhs.v[i]));
-        return r;
-    }
-    Vec operator~() const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) r.v[i] = static_cast<T>(static_cast<U>(~static_cast<U>(v[i])));
-        return r;
-    }
-    Vec operator<<(int shift) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) {
-            r.v[i] = static_cast<T>(static_cast<U>(static_cast<U>(v[i]) << shift));
-        }
-        return r;
-    }
-    Vec operator>>(int shift) const {
-        Vec r;
-        for (size_t i = 0; i < N; i += 1) {
-            if constexpr (std::is_signed_v<T>) {
-                r.v[i] = static_cast<T>(v[i] >> shift);
-            } else {
-                r.v[i] = static_cast<T>(static_cast<U>(v[i]) >> shift);
-            }
-        }
-        return r;
-    }
-    Vec& operator+=(const Vec& rhs) { return *this = *this + rhs; }
-    Vec& operator-=(const Vec& rhs) { return *this = *this - rhs; }
-    Vec& operator*=(const Vec& rhs) { return *this = *this * rhs; }
-
-    bool operator==(const Vec&) const = default;
-};
-
-using u8x32 = Vec<uint8_t, 32>;
-using u8x16 = Vec<uint8_t, 16>;
-using u16x16 = Vec<uint16_t, 16>;
-using i16x16 = Vec<int16_t, 16>;
-using u32x8 = Vec<uint32_t, 8>;
-using i32x8 = Vec<int32_t, 8>;
-using f32x4 = Vec<float, 4>;
-using f32x8 = Vec<float, 8>;
-
-/// The mask of a lane-wise comparison: all ones or all zeros.
-template<typename T, size_t N>
-using Mask = Vec<std::conditional_t<sizeof(T) == 1, uint8_t,
-                    std::conditional_t<sizeof(T) == 2, uint16_t, uint32_t>>, N>;
-
-template<typename To, typename From>
-To bitcast(const From& value) {
-    static_assert(sizeof(To) == sizeof(From));
-    return std::bit_cast<To>(value);
-}
 
 /// Lane-wise minimum, as `_mm_min_ps`: `a < b ? a : b`.
 template<typename T, size_t N>
@@ -269,12 +117,16 @@ inline f32x4 trunc(const f32x4& a) {
 
 /// `round`, as the AVX2 kernel: `trunc(a + copysign(next_down(0.5), a))`.
 inline f32x8 round(const f32x8& a) {
+#if defined(FILTRA_KERNELS_AVX2)
+    return avx2::round(a);
+#else
     f32x8 r;
     const float bias = 0.49999997f;
     for (size_t i = 0; i < 8; i += 1) {
         r.v[i] = std::trunc(a.v[i] + std::copysign(bias, a.v[i]));
     }
     return r;
+#endif
 }
 
 /// Fused multiply-add, as the AVX2 kernels compute it.
@@ -296,6 +148,11 @@ template<typename To, typename From, size_t N>
 To to_int(const Vec<From, N>& a) {
     using T = typename To::value_type;
     static_assert(std::is_same_v<T, int32_t>, "only i32x8 conversions are used");
+#if defined(FILTRA_KERNELS_AVX2)
+    if constexpr (N == 8) {
+        return avx2::to_i32x8(a);
+    }
+#endif
     To r;
     for (size_t i = 0; i < N; i += 1) {
         const double value = static_cast<double>(a.v[i]);
@@ -493,6 +350,9 @@ void for_each_pixel_chunk(const std::array<Source, N>& inputs, const Target& dst
 
 /// The four channels of 8 pixels as floats in `[0, 255]`.
 inline std::array<f32x8, 4> unpack(const uint8_t* bytes) {
+#if defined(FILTRA_KERNELS_AVX2)
+    return avx2::unpack(bytes);
+#else
     const u32x8 pixels = bitcast<u32x8>(u8x32::from_slice(bytes));
 
     const auto channel = [&](int shift) {
@@ -503,9 +363,13 @@ inline std::array<f32x8, 4> unpack(const uint8_t* bytes) {
     };
 
     return {channel(0), channel(8), channel(16), channel(24)};
+#endif
 }
 
 inline void pack(const std::array<f32x8, 4>& channels, uint8_t* bytes) {
+#if defined(FILTRA_KERNELS_AVX2)
+    avx2::pack(channels, bytes);
+#else
     const auto channel = [](const f32x8& value, int shift) {
         const f32x8 rounded = value + f32x8::splat(0.5f);
         const i32x8 ints = to_int<i32x8>(rounded);
@@ -517,6 +381,7 @@ inline void pack(const std::array<f32x8, 4>& channels, uint8_t* bytes) {
 
     (channel(r, 0) | channel(g, 8) | channel(b, 16) | channel(a, 24))
         .store_slice(reinterpret_cast<uint32_t*>(bytes));
+#endif
 }
 
 inline std::array<f32x8, 4> unpremultiply(const std::array<f32x8, 4>& channels) {

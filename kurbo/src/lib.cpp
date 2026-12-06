@@ -94,15 +94,28 @@ double arclen_rec(const CubicBez& c, double accuracy, size_t depth) {
     const double est6 = est4 * est2;
     const double est8 = est4 * est4;
     const double est9 = est8 * est;
-    const double est_gauss8_error = std::min(est3 * 2.5e-6, 3e-2) * lp_lc;
+
+    // `f64::min(a, b)` returns the *other* argument when one of them is NaN,
+    // while `std::min` propagates NaN. For a degenerate curve (all control
+    // points equal) `est` is NaN, so `std::min` produced a NaN error estimate,
+    // every `error < accuracy` test was false, and the recursion ran to
+    // `depth >= 20` - roughly a million quadratures, 83 ms per call, to compute
+    // a length of zero. Rust returns 0 there and stops at once.
+    auto rust_min = [](double a, double b) {
+        if (std::isnan(a)) return b;
+        if (std::isnan(b)) return a;
+        return b < a ? b : a;
+    };
+
+    const double est_gauss8_error = rust_min(est3 * 2.5e-6, 3e-2) * lp_lc;
     if (est_gauss8_error < accuracy) {
         return arclen_quadrature_core(GAUSS_8_HALF, std::size(GAUSS_8_HALF), dm, dm1, dm2);
     }
-    const double est_gauss16_error = std::min(est6 * 1.5e-11, 9e-3) * lp_lc;
+    const double est_gauss16_error = rust_min(est6 * 1.5e-11, 9e-3) * lp_lc;
     if (est_gauss16_error < accuracy) {
         return arclen_quadrature_core(GAUSS_16_HALF, std::size(GAUSS_16_HALF), dm, dm1, dm2);
     }
-    const double est_gauss24_error = std::min(est9 * 3.5e-16, 3.5e-3) * lp_lc;
+    const double est_gauss24_error = rust_min(est9 * 3.5e-16, 3.5e-3) * lp_lc;
     if (est_gauss24_error < accuracy || depth >= 20) {
         return arclen_quadrature_core(GAUSS_24_HALF, std::size(GAUSS_24_HALF), dm, dm1, dm2);
     }

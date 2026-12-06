@@ -119,25 +119,8 @@ std::optional<PremultipliedColorU8> PixmapRef::pixel(uint32_t x, uint32_t y) con
     return pixels()[static_cast<size_t>(idx)];
 }
 
-const PremultipliedColorU8* PixmapRef::pixels() const {
-    return reinterpret_cast<const PremultipliedColorU8*>(data_);
-}
 
-size_t PixmapRef::pixels_len() const { return static_cast<size_t>(width()) * static_cast<size_t>(height()); }
 
-std::array<PremultipliedColorU8, 8> PixmapRef::gather(const wide::u32x8& index) const {
-    const auto* px = pixels();
-    return {
-        px[index.lo.v[0]],
-        px[index.lo.v[1]],
-        px[index.lo.v[2]],
-        px[index.lo.v[3]],
-        px[index.hi.v[0]],
-        px[index.hi.v[1]],
-        px[index.hi.v[2]],
-        px[index.hi.v[3]],
-    };
-}
 
 std::optional<Pixmap> PixmapRef::clone_rect(const IntRect& rect) const {
     auto self_rect = size_.to_int_rect(0, 0);

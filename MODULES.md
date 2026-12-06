@@ -76,8 +76,10 @@ Ported: all filter primitives, the planner and the executor, and every kernel
 (blur, colour matrices, convolution, morphology, lighting, turbulence, …).
 
 The Rust crate ships SIMD kernels (AVX2/NEON) plus scalar fallbacks and asserts
-they agree; the port implements the scalar kernels only. Verified by comparing
-the port against the crate on identical inputs: **105/105 byte-identical** across
+they agree; the port implements the scalar kernels, with an optional AVX2
+backend (`RESVGCPP_SIMD_AVX2`, see `simd_avx2.hpp`) for the four operations
+where hand-written intrinsics beat the compiler. Verified by comparing the port
+against the crate on identical inputs: **105/105 byte-identical** across
 21 primitives and five image sizes.
 
 Status: **ported (harness)**.

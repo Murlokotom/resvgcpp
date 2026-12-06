@@ -8,15 +8,12 @@
 
 namespace tiny_skia::wide {
 
-template <typename T>
-inline T generic_bit_blend(T mask, T y, T n) {
-    return n ^ ((n ^ y) & mask);
-}
-
-struct FasterMinMax {
-    static inline float min(float a, float b) { return b < a ? b : a; }
-    static inline float max(float a, float b) { return a < b ? b : a; }
-};
+// `generic_bit_blend` and `FasterMinMax` are defined in f32x4_t.hpp in this
+// port. In Rust they live in `mod.rs` and the submodules reach them through
+// `super::`, which C++ cannot do without an include cycle: `mod.hpp` includes
+// every type header, so a type header cannot include `mod.hpp`. Keeping the one
+// definition in f32x4_t.hpp (which `mod.hpp` includes first) gives every user
+// of `wide/mod.hpp` the same names.
 
 } // namespace tiny_skia::wide
 

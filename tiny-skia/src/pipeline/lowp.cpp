@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <cstring>
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 namespace tiny_skia::pipeline::lowp {
 
 static void next_stage(Pipeline* p) { auto fn = p->program[p->index++]; fn(p); }
@@ -78,13 +82,40 @@ static u16x16 lerp(u16x16 from, u16x16 to, u16x16 t) {
 }
 
 static void load_8888(const PremultipliedColorU8* data, u16x16* r, u16x16* g, u16x16* b, u16x16* a) {
+    // As in highp: read the 64 bytes as two vectors and extract the channels
+    // with shifts instead of walking the structs lane by lane.
     std::array<uint16_t, 16> r_arr, g_arr, b_arr, a_arr;
+#if defined(__AVX2__)
+    const __m256i lo = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data));
+    const __m256i hi = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + 8));
+    const __m256i mask = _mm256_set1_epi32(0xff);
+    const auto channel = [&](int shift, uint16_t* out) {
+        const __m256i vlo = shift != 0 ? _mm256_srli_epi32(lo, shift) : lo;
+        const __m256i vhi = shift != 0 ? _mm256_srli_epi32(hi, shift) : hi;
+        // Each masked lane is 0..255. `_mm_packus_epi32` intersects the two
+        // 128-bit halves, which is exactly the pixel order we want, and cannot
+        // saturate because the values are already in range.
+        const auto narrow8 = [](__m256i v) {
+            const __m128i l = _mm256_castsi256_si128(v);
+            const __m128i h = _mm256_extracti128_si256(v, 1);
+            return _mm_packus_epi32(l, h);
+        };
+        const __m128i nlo = narrow8(_mm256_and_si256(vlo, mask));
+        const __m128i nhi = narrow8(_mm256_and_si256(vhi, mask));
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(out), _mm256_set_m128i(nhi, nlo));
+    };
+    channel(0, r_arr.data());
+    channel(8, g_arr.data());
+    channel(16, b_arr.data());
+    channel(24, a_arr.data());
+#else
     for (int i = 0; i < 16; ++i) {
         r_arr[i] = data[i].red();
         g_arr[i] = data[i].green();
         b_arr[i] = data[i].blue();
         a_arr[i] = data[i].alpha();
     }
+#endif
     *r = u16x16(r_arr);
     *g = u16x16(g_arr);
     *b = u16x16(b_arr);

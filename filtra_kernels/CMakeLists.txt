@@ -1,4 +1,4 @@
-add_library(filtra_kernels
+﻿add_library(filtra_kernels
   src/lib.cpp
   src/alpha.cpp
   src/arithmetic.cpp
@@ -14,7 +14,6 @@ add_library(filtra_kernels
   src/lighting.cpp
   src/merge.cpp
   src/morphology.cpp
-  src/mul_q15.cpp
   src/offset.cpp
   src/pixmap.cpp
   src/simd.cpp
@@ -27,6 +26,17 @@ target_include_directories(filtra_kernels PUBLIC
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/resvgcpp>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/resvgcpp/filtra_kernels/src>)
 target_link_libraries(filtra_kernels PUBLIC filtra_core filtra_types)
+
+if(RESVGCPP_SIMD_AVX2)
+  # Only this target needs the intrinsics and the wider ISA; the rest of the
+  # port stays as portable as the consumer asked for.
+  target_compile_definitions(filtra_kernels PRIVATE FILTRA_KERNELS_AVX2=1)
+  if(MSVC)
+    target_compile_options(filtra_kernels PRIVATE /arch:AVX2)
+  else()
+    target_compile_options(filtra_kernels PRIVATE -mavx2 -mfma)
+  endif()
+endif()
 
 if(MSVC)
   target_compile_options(filtra_kernels PRIVATE /W4)

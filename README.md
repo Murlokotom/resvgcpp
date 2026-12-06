@@ -88,6 +88,117 @@ cmake -S resvgcpp -B build -DBUILD_SHARED_LIBS=OFF -DRESVGCPP_LIBRARY_TYPE=STATI
 cmake -S resvgcpp -B build -DBUILD_SHARED_LIBS=ON  -DRESVGCPP_LIBRARY_TYPE=SHARED
 ```
 
+### SIMD level
+
+The reference renderer picks its SIMD backend at run time, so one Rust binary
+uses AVX2 where available and falls back elsewhere. This port has a single
+scalar backend, so the equivalent choice is made at build time:
+
+| `RESVGCPP_SIMD` | Meaning |
+|---|---|
+| `OFF` (default) | Portable scalar build |
+| `AVX2` | Enable AVX2/FMA/BMI — every x86-64 CPU since 2013 |
+| `NATIVE` | `-march=native`; fastest, but the binary may fault on older CPUs |
+
+```sh
+cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release -DRESVGCPP_SIMD=AVX2
+```
+
+Without a wider ISA the port stays functionally identical but is several times
+slower: the raster pipeline and the filter kernels are 16-lane loops that only
+the vectoriser can make fast. Measured over the resvg corpus (render phase,
+against the Rust reference), `AVX2` takes the median ratio from 5.7x to 2.4x
+and the share of cases within 3x from 56% to 85%, with the output still
+identical at tolerance 0. Gains are concentrated in filters, masks and paint
+servers; simple shapes are dominated by fixed per-document overhead and may be
+slightly slower.
+
+### Link-time optimisation
+
+The Rust reference is compiled as one crate with intra-crate ThinLTO, so the
+small helpers the port keeps in `.cpp` files — the scan blitters, `AlphaRuns`,
+`PixmapRef::gather`, the highp pipeline stages — are all inlined there. A C++
+build without LTO pays a real call for each of them inside per-pixel loops.
+
+| `RESVGCPP_LTO` | Meaning |
+|---|---|
+| `OFF` (default) | Plain build; every target is a normal archive |
+| `ON` | `-flto` everywhere; no effect on the output |
+
+```sh
+cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release \
+  -DRESVGCPP_SIMD=AVX2 -DRESVGCPP_LTO=ON
+```
+
+Measured against the same build without LTO, the render phase drops by 22% over
+the whole corpus and 12% on a fixed set of filter-heavy cases. It is off by
+default because it changes every target and lengthens the build.
+
+### Hand-written AVX2 kernels
+
+`RESVGCPP_SIMD` only widens the code generation and lets the compiler vectorise
+the scalar kernels. `RESVGCPP_SIMD_AVX2` is separate: it swaps the handful of
+operations where GCC's own vectorisation is far from the hardware into explicit
+intrinsics inside `filtra_kernels`.
+
+| `RESVGCPP_SIMD_AVX2` | Meaning |
+|---|---|
+| `OFF` (default) | Portable scalar kernels; any compiler and target |
+| `ON` | `simd_avx2.hpp` replaces `pack`/`unpack`, `to_int`, `round` and `mul_q15` |
+
+```sh
+cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release \
+  -DRESVGCPP_SIMD_AVX2=ON          # add -DRESVGCPP_SIMD=AVX2 for the whole port
+```
+
+The two switches are independent on purpose: enabling the AVX2 kernels on an
+otherwise portable build speeds up the filter-heavy cases without requiring
+AVX2 for the rest of the port, and the scalar build stays available for any
+compiler. Requires an x86-64 target; CMake refuses the option elsewhere.
+
+Worth it because these intrinsics are much faster than what GCC generates from
+the scalar loops: `pack` (the float to RGBA8 conversion every kernel ends with)
+12-14x, `to_int` 6-8x, `round` 3.7-4.7x, `mul_q15` 3.4x. Add, multiply, min,
+max and the 16-bit lanes are already emitted as the expected vector
+instructions, so they deliberately stay scalar; an intrinsic version measured
+no faster.
+
+Effect, render phase, median of three interleaved runs:
+
+| build | render | vs Rust |
+|---|---:|---:|
+| Rust reference | 363 ms | 1.00x |
+| portable, no SIMD option | 742 ms | 2.04x |
+| + AVX2 kernels | 604 ms | **1.66x** |
+| `-mavx2`, no kernels | 694 ms | 1.91x |
+| `-mavx2` + kernels | 634 ms | 1.75x |
+
+Filters improve 23% (0.93 -> 0.71 ms median). The share of cases within 3x goes
+from 92.8% to 98.7%. Output is bit-identical: `pack`/`unpack` checked against
+every one of the 2^24 RGBA patterns and `round` against 800k values.
+
+### Pixel loaders
+
+The same switch also covers the two hot pixel loaders, `highp::load_8888` and
+`lowp::load_8888`, which were the top self-samples in every render profile.
+They now read the 32/64 bytes as vectors and extract channels with shifts
+instead of walking the RGBA structs lane by lane; that is 4x faster in
+isolation.
+
+Two small changes are unconditional rather than behind the option, because they
+are plain code generation:
+
+* `-fno-math-errno`, so `std::sqrt` can become `vsqrtps` instead of a `sqrtf`
+  call (112 such calls in the release binary, in the gamma stages, the conical
+  gradients and the lighting kernels). The value is correctly rounded either
+  way and was verified identical over 800k inputs including NaN, inf and
+  denormals. This is not `-ffast-math`, which would also allow reassociation.
+* `highp::unnorm` and `PixmapRef::gather` are inlined, as the Rust originals
+  are.
+
+Combined with the above, the render phase over the whole corpus went from
+487 ms to 390 ms (-20%), and the share of cases within 2x from 91.2% to 98.3%.
+
 ### Tests
 
 The comparison suite is not part of this repository: it needs the Rust reference

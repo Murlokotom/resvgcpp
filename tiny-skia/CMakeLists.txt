@@ -1,4 +1,4 @@
-add_library(tiny-skia
+﻿add_library(tiny-skia
   src/math.cpp
   src/fixed_point.cpp
   src/geom.cpp
@@ -33,14 +33,9 @@ add_library(tiny-skia
   src/scan/mod.cpp
   src/mask.cpp
   src/pixmap.cpp
-  src/wide/i32x4_t.cpp
-  src/wide/u32x4_t.cpp
-  src/wide/f32x4_t.cpp
   src/wide/i32x8_t.cpp
   src/wide/u32x8_t.cpp
   src/wide/f32x8_t.cpp
-  src/wide/u16x16_t.cpp
-  src/wide/f32x16_t.cpp
   src/lib.cpp
 )
 
