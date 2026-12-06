@@ -75,9 +75,23 @@ struct PixmapRef {
     size_t data_len() const { return len_; }
 
     std::optional<PremultipliedColorU8> pixel(uint32_t x, uint32_t y) const;
-    const PremultipliedColorU8* pixels() const;
-    size_t pixels_len() const;
-    std::array<PremultipliedColorU8, 8> gather(const wide::u32x8& index) const;
+    // `#[inline(always)]` upstream: `highp::gather` calls it once per 8-pixel
+    // stage of every filtered and transformed draw.
+    const PremultipliedColorU8* pixels() const { return reinterpret_cast<const PremultipliedColorU8*>(data_); }
+    size_t pixels_len() const { return static_cast<size_t>(width()) * static_cast<size_t>(height()); }
+    std::array<PremultipliedColorU8, 8> gather(const wide::u32x8& index) const {
+        const PremultipliedColorU8* px = pixels();
+        return {
+            px[index.lo.v[0]],
+            px[index.lo.v[1]],
+            px[index.lo.v[2]],
+            px[index.lo.v[3]],
+            px[index.hi.v[0]],
+            px[index.hi.v[1]],
+            px[index.hi.v[2]],
+            px[index.hi.v[3]],
+        };
+    }
 
     std::optional<Pixmap> clone_rect(const IntRect& rect) const;
 };

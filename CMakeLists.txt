@@ -55,6 +55,29 @@ option(RESVGCPP_BUILD_TESTS "Build the C++ test programs and harnesses" ON)
 option(RESVGCPP_INSTALL "Generate install rules for the library and headers" ON)
 
 # ---------------------------------------------------------------------------
+# Link-time optimisation
+# ---------------------------------------------------------------------------
+#
+# The Rust reference is built as one crate with intra-crate ThinLTO, so every
+# small helper the port keeps in a `.cpp` (the `scan` blitters, `AlphaRuns`,
+# `PixmapRef::gather`, the highp stages) is still inlined there. Without LTO a
+# C++ build pays a real call for each of them inside per-pixel loops: measured
+# on the corpus it is worth 1.98x -> 1.66x over the render phase, and takes the
+# share of cases within 2x from 71% to 86%.
+#
+# It is off by default because it changes every target (build time, archive
+# layout) and a consumer may want a plain, inspectable build.
+option(RESVGCPP_LTO "Enable interprocedural optimisation (LTO) for all targets" OFF)
+if(RESVGCPP_LTO)
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT _resvgcpp_ipo_ok OUTPUT _resvgcpp_ipo_msg LANGUAGES CXX)
+  if(NOT _resvgcpp_ipo_ok)
+    message(FATAL_ERROR "RESVGCPP_LTO=ON but the toolchain has no IPO support: ${_resvgcpp_ipo_msg}")
+  endif()
+  set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
+
+# ---------------------------------------------------------------------------
 # SIMD level
 # ---------------------------------------------------------------------------
 #

@@ -52,7 +52,9 @@ static inline void load_8888_tail(size_t tail, const PremultipliedColorU8* src, 
     *a = f32x8(wide::f32x4(std::array<float,4>{aa[0],aa[1],aa[2],aa[3]}), wide::f32x4(std::array<float,4>{aa[4],aa[5],aa[6],aa[7]}));
 }
 
-static inline wide::i32x8 unnorm(const f32x8& v) {
+// `unnorm` is `#[inline(always)]` upstream, but GCC treats the `min`/`max` chain
+// as too large to inline on its own; `store_8888` calls it four times per stage.
+static inline __attribute__((always_inline)) wide::i32x8 unnorm(const f32x8& v) {
     return (v.max(f32x8_default()).min(splat(1.0f)) * splat(255.0f)).round_int();
 }
 
