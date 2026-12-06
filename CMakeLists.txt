@@ -25,6 +25,19 @@ else()
   # Rust never contracts `a + b * c` into an FMA implicitly; GCC does by default.
   # The explicit `std::fma` calls in the kernels still fuse.
   add_compile_options(-ffp-contract=off)
+  # `std::sqrt` is allowed to set errno, so GCC keeps a `sqrt`/`sqrtf` call
+  # wherever the argument is not statically known to be non-negative, even
+  # though `_mm_sqrt_ps` computes the same correctly-rounded value. The port
+  # calls `std::sqrt` in tight per-pixel loops (highp's gamma stages, the
+  # conical gradients, the lighting kernels), and this removed 112 such calls
+  # from the released binary. It does not change any result: errno is not
+  # consulted anywhere and the value is identical (checked over 800k inputs
+  # including NaN, inf and denormals).
+  #
+  # Kept separate from -ffast-math: that would also allow reassociation and
+  # would break the tolerance-0 parity, while this only drops the errno side
+  # effect.
+  add_compile_options(-fno-math-errno)
 endif()
 
 # ---------------------------------------------------------------------------

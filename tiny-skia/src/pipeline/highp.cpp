@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstring>
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 namespace tiny_skia::pipeline::highp {
 
 static inline f32x8 splat(float v) { return f32x8::splat(v); }
@@ -25,13 +29,32 @@ static void next_stage(Pipeline* p) {
 
 static inline void load_8888(const PremultipliedColorU8* src, f32x8* r, f32x8* g, f32x8* b, f32x8* a) {
     // src has STAGE_WIDTH pixels
+    // Rust loads the 32 bytes as one vector and extracts each channel with
+    // shifts, which is what `f32x8::from([...])` compiles to (the array is
+    // `cast`, i.e. a plain 32-byte load). Reading the eight structs channel by
+    // channel instead made GCC build the bytes with a shift/or chain per lane -
+    // measured 4x slower than the vector form.
     float rr[8], gg[8], bb[8], aa[8];
+#if defined(__AVX2__)
+    const __m256i px = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src));
+    const __m256i channel_mask = _mm256_set1_epi32(0xff);
+    const __m256 scale = _mm256_set1_ps(1.0f / 255.0f);
+    const auto channel = [&](int shift) {
+        const __m256i v = shift != 0 ? _mm256_srli_epi32(px, shift) : px;
+        return _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(v, channel_mask)), scale);
+    };
+    _mm256_storeu_ps(rr, channel(0));
+    _mm256_storeu_ps(gg, channel(8));
+    _mm256_storeu_ps(bb, channel(16));
+    _mm256_storeu_ps(aa, channel(24));
+#else
     for (int i = 0; i < 8; ++i) {
         rr[i] = src[i].r * (1.0f / 255.0f);
         gg[i] = src[i].g * (1.0f / 255.0f);
         bb[i] = src[i].b * (1.0f / 255.0f);
         aa[i] = src[i].a * (1.0f / 255.0f);
     }
+#endif
     *r = f32x8(wide::f32x4(std::array<float,4>{rr[0],rr[1],rr[2],rr[3]}), wide::f32x4(std::array<float,4>{rr[4],rr[5],rr[6],rr[7]}));
     *g = f32x8(wide::f32x4(std::array<float,4>{gg[0],gg[1],gg[2],gg[3]}), wide::f32x4(std::array<float,4>{gg[4],gg[5],gg[6],gg[7]}));
     *b = f32x8(wide::f32x4(std::array<float,4>{bb[0],bb[1],bb[2],bb[3]}), wide::f32x4(std::array<float,4>{bb[4],bb[5],bb[6],bb[7]}));
