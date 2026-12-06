@@ -1,4 +1,4 @@
-add_library(filtra_kernels
+﻿add_library(filtra_kernels
   src/lib.cpp
   src/alpha.cpp
   src/arithmetic.cpp
@@ -14,7 +14,6 @@ add_library(filtra_kernels
   src/lighting.cpp
   src/merge.cpp
   src/morphology.cpp
-  src/mul_q15.cpp
   src/offset.cpp
   src/pixmap.cpp
   src/simd.cpp

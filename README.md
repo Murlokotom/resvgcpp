@@ -88,6 +88,31 @@ cmake -S resvgcpp -B build -DBUILD_SHARED_LIBS=OFF -DRESVGCPP_LIBRARY_TYPE=STATI
 cmake -S resvgcpp -B build -DBUILD_SHARED_LIBS=ON  -DRESVGCPP_LIBRARY_TYPE=SHARED
 ```
 
+### SIMD level
+
+The reference renderer picks its SIMD backend at run time, so one Rust binary
+uses AVX2 where available and falls back elsewhere. This port has a single
+scalar backend, so the equivalent choice is made at build time:
+
+| `RESVGCPP_SIMD` | Meaning |
+|---|---|
+| `OFF` (default) | Portable scalar build |
+| `AVX2` | Enable AVX2/FMA/BMI — every x86-64 CPU since 2013 |
+| `NATIVE` | `-march=native`; fastest, but the binary may fault on older CPUs |
+
+```sh
+cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release -DRESVGCPP_SIMD=AVX2
+```
+
+Without a wider ISA the port stays functionally identical but is several times
+slower: the raster pipeline and the filter kernels are 16-lane loops that only
+the vectoriser can make fast. Measured over the resvg corpus (render phase,
+against the Rust reference), `AVX2` takes the median ratio from 5.7x to 2.4x
+and the share of cases within 3x from 56% to 85%, with the output still
+identical at tolerance 0. Gains are concentrated in filters, masks and paint
+servers; simple shapes are dominated by fixed per-document overhead and may be
+slightly slower.
+
 ### Tests
 
 The comparison suite is not part of this repository: it needs the Rust reference

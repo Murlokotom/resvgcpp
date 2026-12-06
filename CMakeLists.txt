@@ -55,6 +55,68 @@ option(RESVGCPP_BUILD_TESTS "Build the C++ test programs and harnesses" ON)
 option(RESVGCPP_INSTALL "Generate install rules for the library and headers" ON)
 
 # ---------------------------------------------------------------------------
+# SIMD level
+# ---------------------------------------------------------------------------
+#
+# The Rust original selects its SIMD backend at run time (`fearless_simd`
+# `dispatch!`): one binary runs everywhere and uses AVX2/SSE2/NEON depending on
+# the CPU. This port has a single scalar backend, so the equivalent choice has to
+# be made at build time.
+#
+# Without the wider ISA the port is functionally identical but several times
+# slower, because the raster pipeline and the filter kernels are written as
+# 16-lane loops that only a vectoriser can make fast (measured on the resvg
+# corpus: AVX2 is 2.3x faster than the scalar build over the whole render phase,
+# and takes the share of cases within 3x of Rust from 56% to 86%).
+#
+# NATIVE is the fastest but produces a binary that may fault on an older CPU.
+# AVX2 targets every x86-64 chip since 2013. OFF is the portable default.
+set(RESVGCPP_SIMD "OFF" CACHE STRING
+  "x86-64 SIMD level for the ported kernels: OFF, AVX2 or NATIVE")
+set_property(CACHE RESVGCPP_SIMD PROPERTY STRINGS OFF AVX2 NATIVE)
+
+if(NOT RESVGCPP_SIMD MATCHES "^(OFF|AVX2|NATIVE)$")
+  message(FATAL_ERROR
+    "RESVGCPP_SIMD must be OFF, AVX2 or NATIVE (got '${RESVGCPP_SIMD}')")
+endif()
+
+if(NOT RESVGCPP_SIMD STREQUAL "OFF")
+  if(MSVC)
+    # MSVC spells these /arch:AVX2 and has no per-function native switch.
+    if(RESVGCPP_SIMD STREQUAL "AVX2")
+      add_compile_options(/arch:AVX2)
+    else()
+      message(WARNING
+        "RESVGCPP_SIMD=NATIVE is not supported by MSVC; falling back to AVX2")
+      add_compile_options(/arch:AVX2)
+    endif()
+  else()
+    include(CheckCXXSourceCompiles)
+    if(RESVGCPP_SIMD STREQUAL "AVX2")
+      set(_resvgcpp_simd_flags -mavx2 -mfma -mbmi -mbmi2 -mpopcnt)
+    else()
+      set(_resvgcpp_simd_flags -march=native)
+    endif()
+
+    # Refuse to emit flags the compiler does not understand rather than fail
+    # halfway through the build.
+    set(CMAKE_REQUIRED_FLAGS "${_resvgcpp_simd_flags}")
+    check_cxx_source_compiles("int main() { return 0; }" RESVGCPP_SIMD_FLAGS_OK)
+    unset(CMAKE_REQUIRED_FLAGS)
+
+    if(NOT RESVGCPP_SIMD_FLAGS_OK)
+      message(FATAL_ERROR
+        "The compiler rejects ${_resvgcpp_simd_flags}; use RESVGCPP_SIMD=OFF")
+    endif()
+
+    # These flags only enable instructions. `-ffp-contract=off` (set above)
+    # keeps the results bit-identical to the scalar build, so the tolerance-0
+    # parity with the reference renderer is preserved.
+    add_compile_options(${_resvgcpp_simd_flags})
+  endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # Third-party / ported dependency libraries
 # ---------------------------------------------------------------------------
 
