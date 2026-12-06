@@ -199,6 +199,23 @@ are plain code generation:
 Combined with the above, the render phase over the whole corpus went from
 487 ms to 390 ms (-20%), and the share of cases within 2x from 91.2% to 98.3%.
 
+### Font loading
+
+`fontdb::load_font_file` maps the file instead of reading it, the way the
+reference build's `memmap-fonts` feature does. Reading a 7.3 MB colour-emoji font
+with `fread` took 4.6 ms; mapping it takes 0.06 ms and the tables are faulted in
+only as the parser touches them. The port also stopped copying the face bytes
+into the per-document font cache where Rust shares them.
+
+That was the whole text-parse gap: a single 7.3 MB font cost 6.4 ms per document
+against the reference's 2.8 ms, and now costs 1.8 ms.
+
+| | before | after |
+|---|---:|---:|
+| corpus parse | 1.35x | **1.23x** |
+| text cases parse | 1.71x | **1.40x** |
+| emoji / Japanese cases parse | 8.2x | **1.56x** |
+
 ### Tests
 
 The comparison suite is not part of this repository: it needs the Rust reference
@@ -290,6 +307,78 @@ resvg_render_tree *tree = NULL;
 resvg_error err = resvg_parse_tree_from_file("image.svg", opt, &tree);
 /* ... resvg_render(tree, transform, width, height, pixmap) ... */
 ```
+
+### Dynamic styling
+
+One document can be rendered with different CSS without being parsed again, in
+the spirit of lunasvg's `Document::applyStyleSheet`. This is an extension over
+the Rust C API, which only styles at parse time (`resvg_options_set_stylesheet`).
+
+```c
+resvg_render_tree *tree = NULL;
+resvg_parse_tree_from_data(svg, svg_len, opt, &tree);
+
+resvg_tree_apply_stylesheet(tree, summer_css);
+resvg_render(tree, resvg_transform_identity(), w, h, summer_pixels);
+
+resvg_tree_apply_stylesheet(tree, winter_css);
+resvg_render(tree, resvg_transform_identity(), w, h, winter_pixels);
+
+resvg_tree_apply_stylesheet(tree, "");   /* back to the original document */
+```
+
+Each call **adds** a stylesheet. A later sheet overrides an earlier one at equal
+specificity, so the two renders differ; `!important` and specificity are honoured
+exactly as during a normal parse, and an inline `style` attribute still wins over
+a plain rule. An empty string clears everything applied so far.
+
+From C++ the same is available on the parsed tree:
+
+```cpp
+#include "usvg/src/tree/mod.hpp"
+
+usvg::Tree tree = *usvg::Tree::from_str(svg_text, options);
+tree.apply_style_sheet(".sky { fill: #4A90E2; }");
+```
+
+It re-runs the normal parse with the accumulated sheets injected as
+`Options::style_sheet`, so every CSS feature a `<style>` element already supports
+applies; the cost is one parse per call (about 1 ms for a small document). It
+returns `false` for trees that were not parsed from bytes, and leaves the tree
+untouched when the restyled document fails to parse.
+
+### Command-line tool: `svg2png`
+
+Optional, and off by default so that a consumer that only links the library does
+not need zlib or an install step for the tool:
+
+```sh
+cmake -S resvgcpp -B build -DRESVGCPP_BUILD_TOOLS=ON -DRESVGCPP_INSTALL_TOOLS=ON
+```
+
+It builds `svg2png`, a small front end over the C API:
+
+```sh
+svg2png in.svg                       # -> in.png
+svg2png in.svg out.png
+svg2png in.svg out.png -w 512        # height follows the aspect ratio
+svg2png in.svg out.png -w 512 -h 256 # exact size
+svg2png in.svg out.png --style theme.css
+svg2png --dir art/ --out png/ --style theme.css
+svg2png --dir art/ --out png/ --recursive --style theme.css
+```
+
+`--style` restyles each document with `resvg_tree_apply_stylesheet`;
+`--style-at-parse` uses the upstream `resvg_options_set_stylesheet` instead. The
+two agree unless a document has its own `<style>` with a rule of equal
+specificity, in which case the document wins in both. `--fonts <dir>` loads the
+font files in a directory, `--system-fonts` adds the system ones, and
+`--serif`/`--sans-serif`/`--cursive`/`--fantasy`/`--monospace` pin the family
+mapping for reproducible output.
+
+For a directory, the relative layout is preserved under `--out`, and
+`.svg`/`.svgz` files are picked up. Image size comes from the document unless
+`-w`/`-h` override it.
 
 ### Installing
 

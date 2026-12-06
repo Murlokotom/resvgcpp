@@ -1,7 +1,7 @@
 ﻿cmake_minimum_required(VERSION 3.20)
 
 project(resvgcpp
-  VERSION 0.2.0
+  VERSION 0.3.0
   DESCRIPTION "C++20 port of resvg (SVG renderer) with its dependency stack"
   LANGUAGES CXX)
 
@@ -108,6 +108,14 @@ endif()
 
 option(RESVGCPP_BUILD_TESTS "Build the C++ test programs and harnesses" ON)
 option(RESVGCPP_INSTALL "Generate install rules for the library and headers" ON)
+
+# The command-line tools are optional: a consumer that only links the library
+# should not need zlib or an install step for them.
+option(RESVGCPP_BUILD_TOOLS "Build the command-line tools (svg2png)" OFF)
+option(RESVGCPP_INSTALL_TOOLS "Install the command-line tools" OFF)
+if(RESVGCPP_INSTALL_TOOLS AND NOT RESVGCPP_BUILD_TOOLS)
+  message(FATAL_ERROR "RESVGCPP_INSTALL_TOOLS needs RESVGCPP_BUILD_TOOLS=ON")
+endif()
 
 # ---------------------------------------------------------------------------
 # Link-time optimisation
@@ -226,6 +234,19 @@ add_subdirectory(usvg)
 # ---------------------------------------------------------------------------
 
 add_subdirectory(resvg)
+
+# ---------------------------------------------------------------------------
+# Command-line tools (optional)
+# ---------------------------------------------------------------------------
+
+if(RESVGCPP_BUILD_TOOLS)
+  add_subdirectory(tools/svg2png)
+
+  if(RESVGCPP_INSTALL_TOOLS)
+    install(TARGETS resvgcpp-svg2png
+      RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  endif()
+endif()
 
 # ---------------------------------------------------------------------------
 # Public headers

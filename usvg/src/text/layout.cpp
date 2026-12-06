@@ -253,7 +253,7 @@ std::optional<std::vector<Glyph>> shape_text_with_font(
 
     // `ShaperFont::new(hr_font)`: HarfBuzz over the cached face bytes at upem.
     if (!loaded->font) return std::nullopt;
-    const auto& face_bytes = loaded->data;
+    const auto& face_bytes = *loaded->data;
     harfrust::Font hf_font;
     hf_font.data = &face_bytes;
     hf_font.index = 0;

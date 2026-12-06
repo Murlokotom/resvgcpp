@@ -45,7 +45,7 @@ std::optional<std::vector<uint8_t>> decompress_svgz(const uint8_t* data, size_t 
 
 // Port of `std::str::from_utf8` validation (Rust std). Returns true when the
 // byte range is valid UTF-8. Needed by Tree::from_data (parser/mod.rs line 117).
-static bool is_valid_utf8(const uint8_t* data, size_t len) {
+bool is_valid_utf8(const uint8_t* data, size_t len) {
     size_t i = 0;
     while (i < len) {
         uint8_t c = data[i];
@@ -158,12 +158,71 @@ std::optional<Tree> Tree::from_str(std::string_view text, const Options& opt,
         if (error_kind) *error_kind = ErrorKind::ParsingFailed;
         return std::nullopt;
     }
-    auto doc = svgtree::Document::parse(*xml);
+    auto doc = svgtree::Document::parse(*xml, opt.style_sheet, opt.max_depth);
     if (!doc) {
         if (error_kind) *error_kind = ErrorKind::ParsingFailed;
         return std::nullopt;
     }
-    return parser::converter::convert_doc(*doc, opt, error_kind);
+    std::optional<Tree> tree = parser::converter::convert_doc(*doc, opt, error_kind);
+    if (!tree) return tree;
+
+    // Remember what this tree was built from so `apply_style_sheet` can rebuild
+    // it. Trees from `from_xmltree` (the Rust equivalent) never get this, which
+    // is why `apply_style_sheet` reports failure for them.
+    tree->source_.assign(text.data(), text.size());
+    tree->source_options_ = std::make_shared<Options>(opt);
+    return tree;
+}
+
+// ---------------------------------------------------------------- restyling
+
+namespace {
+
+// Concatenates the applied stylesheets. simplecss keeps `string_view`s into the
+// text it parsed, so the result must outlive the `StyleSheet` built from it.
+std::string join_style_sheets(const std::vector<std::string>& sheets) {
+    std::string out;
+    for (const std::string& sheet : sheets) {
+        out.append(sheet);
+        out.push_back('\n');
+    }
+    return out;
+}
+
+} // namespace
+
+bool Tree::apply_style_sheet(std::string_view css) {
+    // Only trees parsed from bytes can be rebuilt; `from_xmltree` has no source.
+    if (!source_options_ || source_.empty()) return false;
+
+    std::vector<std::string> next = applied_style_sheets_;
+    if (css.empty()) {
+        // An empty sheet clears everything, restoring the original document.
+        next.clear();
+    } else {
+        next.emplace_back(css);
+    }
+
+    const std::string joined = join_style_sheets(next);
+
+    Options opt = *source_options_;
+    opt.style_sheet = joined.empty() ? std::nullopt
+                                     : std::optional<std::string>(joined);
+
+    // Rebuild through the normal parse path so every CSS feature the document
+    // itself supports (selectors, combinators, `first-child`, `!important`,
+    // specificity) applies to the injected sheet too. This is one parse per
+    // call, which is what lunasvg's `applyStyleSheet` also costs.
+    auto rebuilt = Tree::from_str(source_, opt, nullptr);
+    if (!rebuilt) return false;
+
+    // Keep the source/options/stylesheet state on the new tree; `from_str` set
+    // source_ and source_options_ from the options it was given, so only the
+    // applied list needs to move over.
+    rebuilt->applied_style_sheets_ = std::move(next);
+
+    *this = std::move(*rebuilt);
+    return true;
 }
 
 // Port of tree/mod.rs node_by_id (free function).

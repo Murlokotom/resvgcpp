@@ -8,6 +8,50 @@ The porting process itself (Rust baselines, per-module status, comparison with t
 reference renderer) is tracked in the private porting workspace; this file only
 records what a consumer of the library sees.
 
+## [0.3.0] - 2026-12-06
+
+### Added
+
+- **`svg2png`, an optional command-line converter.** `-DRESVGCPP_BUILD_TOOLS=ON`
+  builds it (off by default, so linking the library does not pull in zlib for a
+  tool); `-DRESVGCPP_INSTALL_TOOLS=ON` installs it. It converts one file or a
+  whole directory (`--dir`, `--recursive`), resizes (`-w`/`-h`, one of them keeps
+  the aspect ratio), applies a stylesheet (`--style`, or `--style-at-parse` for
+  the upstream parse-time path), loads fonts from a directory or the system, and
+  can pin the generic font families for reproducible output. Its PNG output is
+  byte-identical to the reference renderer's over the whole corpus.
+
+- **Dynamic styling.** `resvg_tree_apply_stylesheet(tree, css)` and the C++
+  equivalent `usvg::Tree::apply_style_sheet(css)` restyle an already parsed
+  document, so one parse can be rendered with several stylesheets - the same
+  workflow as lunasvg's `Document::applyStyleSheet`. Each call adds a sheet, a
+  later one overrides an earlier one at equal specificity, `!important` and
+  specificity behave as during a normal parse, and an empty string clears every
+  applied sheet. This is an extension over the Rust C API.
+
+### Performance
+
+- **Font files are mapped, not read.** `fontdb::load_font_file` now maps the
+  file (`_WIN32` and POSIX branches), matching the `memmap-fonts` feature the
+  reference build enables. A 7.3 MB colour-emoji font went from 6.4 ms to 1.8 ms
+  per document.
+- The per-document font cache shares the face bytes that `fontdb` already holds
+  instead of copying them, as Rust's `LoadedFont::new` does for in-memory
+  sources.
+- Text parsing improved from 1.71x to 1.40x the reference (parse over the whole
+  corpus: 1.35x -> 1.23x); the emoji and Japanese cases went from 8.2x to 1.56x.
+
+### Fixed
+
+- **`resvg_options_set_stylesheet` did nothing.** The port stored
+  `Options::style_sheet` but `svgtree::Document::parse` did not take an injected
+  stylesheet, so the value never reached the CSS resolver. It is now threaded
+  through the way the Rust original does it (`resolve_css` parses the injected
+  sheet first, then the document's own `<style>` elements, so internal rules win
+  at equal specificity). Verified pixel-identical to the reference renderer with
+  injected sheets, including `!important`, specificity and combinators.
+- `Options::max_depth` is now honoured during parsing as well.
+
 ## [0.2.0] - 2026-12-06
 
 A performance release. The rendered output is unchanged: the whole corpus is

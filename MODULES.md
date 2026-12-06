@@ -108,6 +108,11 @@ Ported: the font database, face parsing, family/style handling, CSS-style
 matching, and directory loading. `load_system_fonts` follows the Rust
 `windows`/`macos`/`linux`(no-fontconfig) branches.
 
+`load_font_file` maps the file the way the `memmap-fonts` feature does
+(`mmap.cpp` has the `_WIN32` and POSIX branches). Reading a 7.3 MB colour-emoji
+font with `fread` cost 4.6 ms against 0.06 ms for the mapping, and fontdb only
+touches the tables it parses, so this is what closes the text-parse gap.
+
 Status: **ported**.
 
 ## `read-fonts`
@@ -238,6 +243,11 @@ These are deliberate and documented at the point of use:
 * SIMD kernels are implemented as scalar loops with the same operation order.
 * `filtra` `Transform` lives in its own header to break an include cycle.
 * `FontCache::resolved` keys on `usvg::Font` rather than `Arc<ResolvedFont>`.
+* `usvg::Tree::apply_style_sheet` (and `resvg_tree_apply_stylesheet` in the C
+  API) has no Rust equivalent: it restyles an already parsed tree the way
+  lunasvg's `Document::applyStyleSheet` does, by re-parsing with the accumulated
+  sheets injected as `Options::style_sheet`. Trees from `from_xmltree` cannot be
+  restyled and return `false`.
 
 ## Dependency replacements still to be ported
 

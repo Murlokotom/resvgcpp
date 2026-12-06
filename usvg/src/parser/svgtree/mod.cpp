@@ -335,8 +335,10 @@ void Document::append_attribute(uint32_t node_id, AId aid, roxmltree::StringStor
     n.attributes.len += 1;
 }
 
-std::optional<Document> Document::parse(roxmltree::Document& xml) {
-    return ::usvg::svgtree::parse(xml);
+std::optional<Document> Document::parse(roxmltree::Document& xml,
+                                       const std::optional<std::string>& injected_stylesheet,
+                                       uint32_t max_depth) {
+    return ::usvg::svgtree::parse(xml, injected_stylesheet, max_depth);
 }
 
 } // namespace usvg::svgtree

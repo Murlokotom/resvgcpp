@@ -1,4 +1,4 @@
-// resvg C API - C++ port of the Rust resvg C API.
+﻿// resvg C API - C++ port of the Rust resvg C API.
 //
 // This is a drop-in replacement for the upstream `resvg.h`: same types, same
 // enum order, same declarations, same documentation. Include it and link
@@ -19,9 +19,9 @@
 #include <stdint.h>
 
 #define RESVG_MAJOR_VERSION 0
-#define RESVG_MINOR_VERSION 2
+#define RESVG_MINOR_VERSION 3
 #define RESVG_PATCH_VERSION 0
-#define RESVG_VERSION "0.2.0"
+#define RESVG_VERSION "0.3.0"
 
 /**
  * @brief List of possible errors.
@@ -482,6 +482,42 @@ bool resvg_get_node_stroke_bbox(const resvg_render_tree *tree, const char *id, r
  * @brief Destroys the #resvg_render_tree.
  */
 void resvg_tree_destroy(resvg_render_tree *tree);
+
+/**
+ * @brief Applies a CSS stylesheet to an already parsed tree.
+ *
+ * Lets one document be rendered with different styles without parsing it again
+ * from scratch, the way lunasvg's `Document::applyStyleSheet` does:
+ *
+ * @code{.c}
+ * resvg_render_tree *tree = NULL;
+ * resvg_parse_tree_from_data(svg, svg_len, opt, &tree);
+ *
+ * resvg_tree_apply_stylesheet(tree, ".sky { fill: #4A90E2; }");
+ * resvg_render(tree, transform, w, h, summer);
+ *
+ * resvg_tree_apply_stylesheet(tree, ".sky { fill: #87CEEB; }");
+ * resvg_render(tree, transform, w, h, winter);
+ * @endcode
+ *
+ * Each call *adds* a stylesheet; a later one overrides an earlier one at equal
+ * specificity. CSS `!important` and specificity are honoured, and an inline
+ * `style` attribute still wins over both, exactly as during a normal parse.
+ *
+ * Passing an empty string clears every stylesheet applied so far and restores
+ * the original document. Passing NULL does nothing.
+ *
+ * This is an extension over the Rust C API, which only has
+ * #resvg_options_set_stylesheet (applied once, at parse time).
+ *
+ * @param tree A render tree. Must not be NULL.
+ * @param content CSS rules. Must be UTF-8. Can be an empty string to reset.
+ * @return #resvg_error with RESVG_OK on success,
+ *         RESVG_ERROR_NOT_AN_UTF8_STR when `content` is not UTF-8,
+ *         RESVG_ERROR_PARSING_FAILED when the restyled document fails to parse
+ *         (the tree is left unchanged in that case).
+ */
+int32_t resvg_tree_apply_stylesheet(resvg_render_tree *tree, const char *content);
 
 /**
  * @brief Renders the #resvg_render_tree onto the pixmap.

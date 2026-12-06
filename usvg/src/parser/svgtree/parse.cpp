@@ -84,15 +84,18 @@ struct XmlElementAdapter : simplecss::Element {
     }
 };
 
-void collect_style_text(const roxmltree::Node& parent, std::string& out) {
+std::vector<std::string> style_texts(const roxmltree::Node& parent) {
+    std::vector<std::string> out;
+
     for (auto n = parent.descendants().begin(), e = parent.descendants().end(); n != e; ++n) {
         auto node = *n;
         if (!node.is_element()) continue;
         auto tn = node.tag_name();
         if (!tn || tn->name() != "style") continue;
-        // Port of parse.rs style_texts: only `text/css` style elements are used.
+        // Port of parse.rs style_texts: only `text/css` style elements are used,
+        // with `type` absent, empty or `text/css` (ASCII case-insensitive).
         if (auto t = node.attribute("type")) {
-            std::string type(*t);
+            std::string_view type(*t);
             bool ok = type.empty();
             if (!ok && type.size() == 8) {
                 ok = true;
@@ -105,10 +108,32 @@ void collect_style_text(const roxmltree::Node& parent, std::string& out) {
             }
             if (!ok) continue;
         }
+
+        std::string text;
         for (auto c = node.first_child(); !c.is_null(); c = c.next_sibling()) {
-            if (c.is_text()) out.append(c.text());
+            if (c.is_text()) text.append(c.text());
         }
+        out.push_back(std::move(text));
     }
+
+    return out;
+}
+
+simplecss::StyleSheet resolve_css(const std::vector<std::string>& texts,
+                                  const std::optional<std::string>& injected_stylesheet) {
+    simplecss::StyleSheet sheet;
+
+    // Port of resolve_css: the injected sheet goes first, so an internal
+    // `<style>` rule of equal specificity wins by coming later.
+    if (injected_stylesheet) {
+        sheet.parse_more(*injected_stylesheet);
+    }
+
+    for (const std::string& text : texts) {
+        sheet.parse_more(text);
+    }
+
+    return sheet;
 }
 
 // Port of parse.rs resolve_inherit (lines 497-591): an `inherit` value is
@@ -412,7 +437,7 @@ void parse_use_element(Document& doc, uint32_t parent_id, const roxmltree::Node&
 }
 
 void parse_children(Document& doc, uint32_t parent_id, const roxmltree::Node& xml_parent,
-                    const simplecss::StyleSheet& css) {
+                    const simplecss::StyleSheet& css, uint32_t max_depth) {
     std::unordered_map<std::string, roxmltree::Node> id_map;
     for (auto n = xml_parent.descendants().begin(), e = xml_parent.descendants().end(); n != e; ++n) {
         auto node = *n;
@@ -422,7 +447,7 @@ void parse_children(Document& doc, uint32_t parent_id, const roxmltree::Node& xm
         }
     }
     parse_children_depth(doc, parent_id, xml_parent, css, 0, xml_parent,
-                         DEFAULT_MAX_DEPTH, id_map);
+                         max_depth, id_map);
 }
 
 // Port of parse.rs parse_svg_use_element (forward declaration).
@@ -981,7 +1006,9 @@ std::vector<std::pair<uint32_t, AId>> find_circular_references(Document& doc) {
     return search.circular_references;
 }
 
-std::optional<Document> parse(roxmltree::Document& xml) {
+std::optional<Document> parse(roxmltree::Document& xml,
+                              const std::optional<std::string>& injected_stylesheet,
+                              uint32_t max_depth) {
     Document doc;
     NodeData root;
     root.kind = NodeKind::Root;
@@ -992,9 +1019,13 @@ std::optional<Document> parse(roxmltree::Document& xml) {
     auto svg_eid = parse_tag_name(xml_root);
     if (!svg_eid || *svg_eid != EId::Svg) return std::nullopt;
 
-    std::string style_text;
-    collect_style_text(xml_root, style_text);
-    simplecss::StyleSheet css = simplecss::StyleSheet::parse(style_text);
+    // Port of parse.rs style_texts + resolve_css: the injected stylesheet is
+    // parsed first so the document's own `<style>` elements take precedence,
+    // matching rsvg-convert. Both are parsed into ONE sheet and applied in rule
+    // order further down, which is what gives `!important` its precedence over
+    // a later, non-important rule.
+    const std::vector<std::string> texts = style_texts(xml_root);
+    simplecss::StyleSheet css = resolve_css(texts, injected_stylesheet);
 
     NodeData svg;
     svg.kind = NodeKind::Element;
@@ -1086,7 +1117,7 @@ std::optional<Document> parse(roxmltree::Document& xml) {
     Node svg_node = doc.append(std::move(svg), 0);
     uint32_t svg_id = svg_node.id();
 
-    parse_children(doc, svg_id, xml_root, css);
+    parse_children(doc, svg_id, xml_root, css, max_depth);
 
     // Port of parse.rs parse() lines 119-125: the id -> node map is built in
     // one pass after parsing (over the svgtree, not the XML tree).

@@ -1,5 +1,6 @@
 add_library(fontdb
   src/lib.cpp
+  src/mmap.cpp
   src/ttf_parser/mod.cpp
   src/ttf_parser/name.cpp
   src/ttf_parser/os2.cpp

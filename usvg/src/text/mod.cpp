@@ -139,18 +139,21 @@ std::optional<bool> convert(Text& text, const FontResolver& resolver, FontCache&
 }
 
 bool has_char(const fontdb::Database& fontdb, fontdb::ID id, uint32_t c) {
-    // `with_face_data` hands back the bytes by value; the `FontRef` borrows them,
-    // so the buffer has to outlive the parse -- the same lifetime rule that bit
-    // `text/cache.rs`.
-    auto data = fontdb.with_face_data(id);
-    if (!data) return false;
-    const auto face = fontdb.face_source(id);
-    const uint32_t index = face ? face->second : 0;
-    const read_fonts::FontData font_data(*data);
-    const auto font = read_fonts::FontRef::from_index(font_data, index);
-    if (!font) return false;
-    const auto charmap = skrifa::charmap::Charmap::new_(*font);
-    return charmap.map(c).has_value();
+    // Port of mod.rs `has_char`: "we just call `with_face_data` repeatedly so we
+    // don't need to call `to_vec` for all fallback fonts". Rust passes the bytes
+    // by reference inside the closure; using the by-value `with_face_data` here
+    // copied the whole file on every lookup, and the fallback for an emoji is
+    // NotoColorEmoji.ttf at 7 MB.
+    bool found = false;
+    fontdb.with_face_data_raw(
+        id, [&](const std::vector<uint8_t>& data, uint32_t face_index) {
+            const read_fonts::FontData font_data(data);
+            const auto font = read_fonts::FontRef::from_index(font_data, face_index);
+            if (!font) return;
+            const auto charmap = skrifa::charmap::Charmap::new_(*font);
+            found = charmap.map(c).has_value();
+        });
+    return found;
 }
 
 } // namespace usvg::text

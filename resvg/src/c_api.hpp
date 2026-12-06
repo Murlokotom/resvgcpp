@@ -128,6 +128,8 @@ bool resvg_get_node_bbox(const resvg_render_tree* tree, const char* id, resvg_re
 bool resvg_get_node_stroke_bbox(const resvg_render_tree* tree, const char* id, resvg_rect* bbox);
 void resvg_tree_destroy(resvg_render_tree* tree);
 
+int32_t resvg_tree_apply_stylesheet(resvg_render_tree* tree, const char* content);
+
 void resvg_render(const resvg_render_tree* tree, resvg_transform transform,
                   uint32_t width, uint32_t height, char* pixmap);
 bool resvg_render_node(const resvg_render_tree* tree, const char* id, resvg_transform transform,

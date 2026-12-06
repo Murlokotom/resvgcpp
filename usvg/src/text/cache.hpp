@@ -71,9 +71,13 @@ public:
 class LoadedFont {
 public:
     /// The face bytes. `read_fonts::FontRef` is a borrowed view, so the buffer it
-    /// points into has to outlive it; Rust's `skrifa::Font` owns the data, and
-    /// this member is the port's equivalent.
-    std::vector<uint8_t> data;
+    /// points into has to outlive it; Rust's `skrifa::Font` owns the data.
+    ///
+    /// Shared rather than owned: `fontdb::Source::Binary` already holds the bytes
+    /// in a `shared_ptr`, and Rust's `LoadedFont::new` shares that buffer instead
+    /// of copying (`Source::Binary(data) => skrifa::Font::new(data, index)`).
+    /// Copying here duplicated a whole 7 MB colour-emoji font per document.
+    std::shared_ptr<const std::vector<uint8_t>> data;
     /// Port of the `font` field: the face at its default location.
     std::optional<read_fonts::FontRef> font;
 

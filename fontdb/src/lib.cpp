@@ -2,8 +2,11 @@
 
 #include "lib.hpp"
 
+#include "mmap.hpp"
+
 #include <algorithm>
 #include <cstdio>
+#include <span>
 #include <set>
 #include <string>
 
@@ -306,26 +309,21 @@ std::optional<FaceInfo> parse_face_info(const Source& source, std::span<const ui
 std::vector<ID> Database::load_font_source(Source source) {
     std::vector<ID> ids;
 
-    // Port of `Source::with_data`.
-    const std::vector<uint8_t>* bytes = nullptr;
-    std::vector<uint8_t> read_backing;
+    // Port of `Source::with_data`. A `File` source is mapped rather than read,
+    // matching the `memmap-fonts` feature the reference build enables.
+    FaceData face;
     if (source.kind == Source::Kind::Binary || source.kind == Source::Kind::SharedFile) {
         if (!source.data) return ids;
-        bytes = source.data.get();
+        face = FaceData::from_bytes(source.data);
     } else {
-        std::FILE* f = std::fopen(source.path.string().c_str(), "rb");
-        if (!f) return ids;
-        uint8_t buf[65536];
-        size_t n = 0;
-        while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
-            read_backing.insert(read_backing.end(), buf, buf + n);
-        std::fclose(f);
-        bytes = &read_backing;
+        face = FaceData::from_file(source.path);
+        if (!face) return ids;
     }
 
-    const uint32_t n = ttf_parser::fonts_in_collection(*bytes).value_or(1);
+    const std::span<const uint8_t> bytes(face.data(), face.size());
+    const uint32_t n = ttf_parser::fonts_in_collection(bytes).value_or(1);
     for (uint32_t index = 0; index < n; ++index) {
-        if (auto info = parse_face_info(source, *bytes, index)) {
+        if (auto info = parse_face_info(source, bytes, index)) {
             ids.push_back(push_face_info(std::move(*info)));
         }
         // Rust logs and skips malformed faces.
@@ -334,24 +332,19 @@ std::vector<ID> Database::load_font_source(Source source) {
 }
 
 bool Database::load_font_file(const std::filesystem::path& path) {
-    // Port of `load_font_file_impl` (non-memmap branch semantics: read fully).
-    std::FILE* f = std::fopen(path.string().c_str(), "rb");
-    if (!f) return false;
-    std::vector<uint8_t> data;
-    uint8_t buf[65536];
-    size_t n = 0;
-    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
-        data.insert(data.end(), buf, buf + n);
-    const bool ok = std::ferror(f) == 0;
-    std::fclose(f);
-    if (!ok) return false;
+    // Port of `load_font_file_impl` with the `memmap-fonts` feature: the file is
+    // mapped, not read. `FaceData` falls back to reading when mapping fails.
+    // Reading with fread cost ~4.6 ms for a 7.3 MB colour-emoji font against
+    // ~0.1 ms for the mapping, which was the whole gap on `text_emojis`.
+    FaceData face = FaceData::from_file(path);
+    if (!face) return false;
 
-    load_fonts_from_file(path, data);
+    load_fonts_from_file(path, std::span<const uint8_t>(face.data(), face.size()));
     return true;
 }
 
 void Database::load_fonts_from_file(const std::filesystem::path& path,
-                                    const std::vector<uint8_t>& data) {
+                                    std::span<const uint8_t> data) {
     const Source source = Source::file(path);
     const uint32_t n = ttf_parser::fonts_in_collection(data).value_or(1);
     for (uint32_t index = 0; index < n; ++index) {
@@ -725,6 +718,17 @@ const FaceInfo* Database::face(ID id) const {
     return &slot.info;
 }
 
+std::optional<std::shared_ptr<const std::vector<uint8_t>>> Database::shared_face_data(ID id) const {
+    auto src = face_source(id);
+    if (!src) return std::nullopt;
+    const auto& source = src->first;
+    if (source.kind == Source::Kind::Binary || source.kind == Source::Kind::SharedFile) {
+        if (!source.data) return std::nullopt;
+        return source.data;
+    }
+    return std::nullopt;
+}
+
 std::optional<std::pair<Source, uint32_t>> Database::face_source(ID id) const {
     const auto* info = face(id);
     if (!info) return std::nullopt;
@@ -745,6 +749,9 @@ std::optional<std::vector<uint8_t>> Database::with_face_data(ID id) const {
             std::FILE* f = std::fopen(source.path.string().c_str(), "rb");
             if (!f) return std::nullopt;
             std::vector<uint8_t> data;
+            std::error_code size_ec;
+            const auto size = std::filesystem::file_size(source.path, size_ec);
+            if (!size_ec) data.reserve(static_cast<size_t>(size));
             uint8_t buf[65536];
             size_t n = 0;
             while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0)
@@ -756,6 +763,42 @@ std::optional<std::vector<uint8_t>> Database::with_face_data(ID id) const {
         }
     }
     return std::nullopt;
+}
+
+void Database::with_face_data_raw(ID id,
+                                  const std::function<void(const std::vector<uint8_t>&, uint32_t)>& f) const {    // Port of the Rust `with_face_data(id, closure)` shape: Rust passes the
+    // bytes by reference and never copies for `Binary`/`SharedFile`, while the
+    // port's `with_face_data` returns them by value. `has_char` runs this for
+    // every fallback candidate of every character, and the fallback font here
+    // can be a 7 MB colour-emoji file that was copied on each lookup.
+    auto src = face_source(id);
+    if (!src) return;
+    const auto& source = src->first;
+
+    switch (source.kind) {
+        case Source::Kind::Binary:
+        case Source::Kind::SharedFile:
+            if (!source.data) return;
+            f(*source.data, src->second);
+            return;
+        case Source::Kind::File: {
+            std::FILE* file = std::fopen(source.path.string().c_str(), "rb");
+            if (!file) return;
+            std::vector<uint8_t> data;
+            std::error_code size_ec;
+            const auto size = std::filesystem::file_size(source.path, size_ec);
+            if (!size_ec) data.reserve(static_cast<size_t>(size));
+            uint8_t buf[65536];
+            size_t n = 0;
+            while ((n = std::fread(buf, 1, sizeof(buf), file)) > 0)
+                data.insert(data.end(), buf, buf + n);
+            const bool ok = std::ferror(file) == 0;
+            std::fclose(file);
+            if (!ok) return;
+            f(data, src->second);
+            return;
+        }
+    }
 }
 
 } // namespace fontdb
