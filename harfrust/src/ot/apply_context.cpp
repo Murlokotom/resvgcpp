@@ -10,10 +10,10 @@ ApplyContext::ApplyContext(LayoutTableKind table_index, const LayoutData& layout
     : table_index(table_index),
       layout(layout),
       scale(scale),
-      buffer(&buffer),
-      lookup_mask_(1),
-      lookup_index(0xFFFF),
-      lookup_props(0xFFFFFFFF) {
+      buffer(&buffer) {
+    lookup_mask_ = 1;
+    lookup_index = 0xFFFF;
+    lookup_props = 0xFFFFFFFF;
     matcher_ = Matcher::new_(*this, false);
     context_matcher_ = Matcher::new_(*this, true);
 }

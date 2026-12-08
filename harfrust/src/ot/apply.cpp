@@ -413,4 +413,240 @@ bool match_lookahead(ApplyContext& ctx, std::span<const uint32_t> lookahead,
     return true;
 }
 
+// ------------------------------------------------------------ apply_lookup
+
+void apply_lookup(ApplyContext& ctx, size_t input_len, size_t match_end,
+                  std::span<const SequenceLookupRecord> lookups) {
+    size_t count = input_len + 1;
+
+    // All positions are distance from beginning of *output* buffer. Adjust.
+    int64_t end = [&]() {
+        const size_t backtrack_len = ctx.buffer->backtrack_len();
+        const int64_t delta = int64_t(backtrack_len) - int64_t(ctx.buffer->idx());
+
+        // Convert positions to new indexing.
+        for (size_t j = 0; j < count; ++j) {
+            ctx.match_positions[j] = uint32_t(int64_t(ctx.match_positions[j]) + delta);
+        }
+
+        return int64_t(backtrack_len) + int64_t(match_end) - int64_t(ctx.buffer->idx());
+    }();
+
+    for (const SequenceLookupRecord& record : lookups) {
+        if (!ctx.buffer->allocation_successful()) break;
+
+        // A record that recurses is charged by recurse(); the ones skipped
+        // below are charged here, as a rule can carry up to 65535 of them.
+        const size_t idx = record.sequence_index;
+        if (idx >= count) {
+            ctx.buffer->charge_ops(1);
+            continue;
+        }
+
+        const size_t orig_len = ctx.buffer->backtrack_len() + ctx.buffer->lookahead_len();
+
+        // This can happen if earlier recursed lookups deleted many entries.
+        if (size_t(ctx.match_positions[idx]) >= orig_len) {
+            ctx.buffer->charge_ops(1);
+            continue;
+        }
+
+        if (!ctx.buffer->move_to(size_t(ctx.match_positions[idx]))) break;
+
+        if (ctx.buffer->max_ops() <= 0) break;
+
+        const auto applied = ctx.recurse(record.lookup_list_index);
+        if (!applied.has_value() || !*applied) continue;
+
+        const size_t new_len = ctx.buffer->backtrack_len() + ctx.buffer->lookahead_len();
+        int64_t delta = int64_t(new_len) - int64_t(orig_len);
+        if (delta == 0) continue;
+
+        // Recursed lookup changed buffer len. Adjust.
+        //
+        // TODO (upstream): if the buffer length decreased by n, it is assumed
+        // that n match positions after the current one were removed. The
+        // decrease case can be improved; see the long comment in apply.rs.
+        end += delta;
+        if (end < int64_t(ctx.match_positions[idx])) {
+            // End might end up being smaller than match_positions[idx] if the
+            // recursed lookup removed many items. Just never rewind end beyond
+            // the start of the current position, since that is not possible in
+            // the recursed lookup. Also adjust delta as such.
+            //
+            // https://bugs.chromium.org/p/chromium/issues/detail?id=659496
+            // https://github.com/harfbuzz/harfbuzz/issues/1611
+            delta += int64_t(ctx.match_positions[idx]) - end;
+            end = int64_t(ctx.match_positions[idx]);
+        }
+
+        // next now is the position after the recursed lookup.
+        int64_t next = int64_t(idx) + 1;
+
+        if (delta > 0) {
+            if (size_t(delta) + count > MAX_CONTEXT_LENGTH) break;
+
+            if (size_t(delta) + count > ctx.match_positions.size()) {
+                ctx.match_positions.resize(size_t(delta) + count, 0);
+            }
+        } else {
+            // NOTE: delta is non-positive.
+            delta = std::max(delta, next - int64_t(count));
+            next = next - delta;
+        }
+
+        // Shift!
+        // `copy_within(next..count, next + delta)`, done by hand because the
+        // ranges overlap and can be in either direction.
+        {
+            const int64_t src_start = next;
+            const int64_t src_end = int64_t(count);
+            const int64_t dst_start = next + delta;
+            if (src_end > src_start) {
+                const int64_t n = src_end - src_start;
+                if (delta >= 0) {
+                    for (int64_t i = n - 1; i >= 0; --i) {
+                        ctx.match_positions[size_t(dst_start + i)] =
+                            ctx.match_positions[size_t(src_start + i)];
+                    }
+                } else {
+                    for (int64_t i = 0; i < n; ++i) {
+                        ctx.match_positions[size_t(dst_start + i)] =
+                            ctx.match_positions[size_t(src_start + i)];
+                    }
+                }
+            }
+        }
+        next = next + delta;
+        count = size_t(int64_t(count) + delta);
+        ctx.match_positions_len = count;
+
+        // Fill in new entries.
+        for (int64_t j = int64_t(idx) + 1; j < next; ++j) {
+            ctx.match_positions[size_t(j)] = ctx.match_positions[size_t(j - 1)] + 1;
+        }
+
+        // And fixup the rest.
+        while (next < int64_t(count)) {
+            ctx.match_positions[size_t(next)] =
+                uint32_t(int64_t(ctx.match_positions[size_t(next)]) + delta);
+            next += 1;
+        }
+    }
+
+    ctx.buffer->move_to(size_t(end));
+}
+
+// ------------------------------------------------------------ ligate_input
+
+std::optional<bool> ligate_input(ApplyContext& ctx, size_t count, size_t match_end,
+                                 uint8_t total_component_count, uint32_t lig_glyph) {
+    // - If a base and one or more marks ligate, consider that as a base, NOT
+    //   ligature, such that all following marks can still attach to it.
+    //   https://github.com/harfbuzz/harfbuzz/issues/1109
+    //
+    // - If all components of the ligature were marks, we call this a mark
+    //   ligature. If it *is* a mark ligature, we don't allocate a new ligature
+    //   id, and leave the ligature to keep its old ligature id. This will allow
+    //   it to attach to a base ligature in GPOS.
+    //
+    // - If a ligature is formed of components that are also ligatures
+    //   themselves, marks attached to *their* components must be moved to the
+    //   new ligature's component positions.
+
+    // Classify the matched glyphs before touching the buffer, so a bad match
+    // position leaves it unchanged.
+    const auto& info = ctx.buffer->glyph_infos();
+    if (size_t(ctx.match_positions[0]) >= info.size()) return std::nullopt;
+    const GlyphInfo first_info = info[size_t(ctx.match_positions[0])];
+    bool is_base_ligature = first_info.is_base_glyph();
+    bool is_mark_ligature = first_info.is_mark();
+    for (size_t i = 1; i < count; ++i) {
+        const size_t at = size_t(ctx.match_positions[i]);
+        if (at >= info.size()) return std::nullopt;
+        if (!info[at].is_mark()) {
+            is_base_ligature = false;
+            is_mark_ligature = false;
+        }
+    }
+
+    ctx.buffer->merge_clusters(ctx.buffer->idx(), match_end);
+
+    const bool is_ligature = !is_base_ligature && !is_mark_ligature;
+    const uint16_t glyph_class = is_ligature ? glyph_props::LIGATURE : 0;
+    const uint8_t lig_id = is_ligature ? ctx.buffer->allocate_lig_id() : 0;
+
+    GlyphInfo* first = ctx.buffer->cur_mut(0);
+    if (!first) return std::nullopt;
+    uint8_t last_lig_id = first->lig_id();
+    uint8_t last_num_comps = first->lig_num_comps();
+    uint8_t comps_so_far = last_num_comps;
+
+    if (is_ligature) {
+        first->set_lig_props_for_ligature(lig_id, total_component_count);
+        if (first->general_category() == unicode::GeneralCategory::NON_SPACING_MARK) {
+            first->set_general_category(unicode::GeneralCategory::OTHER_LETTER);
+        }
+    }
+
+    ctx.replace_glyph_with_ligature(lig_glyph, glyph_class);
+
+    for (size_t i = 1; i < count; ++i) {
+        while (ctx.buffer->idx() < size_t(ctx.match_positions[i]) &&
+               ctx.buffer->allocation_successful()) {
+            if (is_ligature) {
+                GlyphInfo* cur = ctx.buffer->cur_mut(0);
+                if (!cur) return std::nullopt;
+                uint8_t this_comp = cur->lig_comp();
+                if (this_comp == 0) this_comp = last_num_comps;
+                // Avoid the potential for a wrap-around bug when subtracting
+                // from an unsigned integer,
+                // c.f. https://github.com/harfbuzz/rustybuzz/issues/142
+                const uint8_t new_lig_comp =
+                    uint8_t(comps_so_far - last_num_comps +
+                            std::min<uint8_t>(this_comp, last_num_comps));
+                cur->set_lig_props_for_mark(lig_id, new_lig_comp);
+            }
+            ctx.buffer->next_glyph();
+        }
+
+        const GlyphInfo* cur = ctx.buffer->cur(0);
+        if (!cur) return std::nullopt;
+        last_lig_id = cur->lig_id();
+        last_num_comps = cur->lig_num_comps_in_ligation();
+        comps_so_far = uint8_t(comps_so_far + last_num_comps);
+
+        // Skip the base glyph.
+        ctx.buffer->set_idx(ctx.buffer->idx() + 1);
+    }
+
+    if (!is_mark_ligature && last_lig_id != 0) {
+        // Re-adjust components for any marks following.
+        const size_t idx = ctx.buffer->idx();
+        size_t walked = 0;
+        auto& slice = ctx.buffer->glyph_infos_mut();
+        for (size_t i = idx; i < slice.size(); ++i) {
+            GlyphInfo& glyph_info = slice[i];
+            if (last_lig_id != glyph_info.lig_id()) break;
+            walked += 1;
+
+            const uint8_t this_comp = glyph_info.lig_comp();
+            if (this_comp == 0) break;
+
+            // Avoid the potential for a wrap-around bug when subtracting from
+            // an unsigned integer,
+            // c.f. https://github.com/harfbuzz/rustybuzz/issues/142
+            const uint8_t new_lig_comp =
+                uint8_t(comps_so_far - last_num_comps +
+                        std::min<uint8_t>(this_comp, last_num_comps));
+            glyph_info.set_lig_props_for_mark(lig_id, new_lig_comp);
+        }
+        // The marks are rewritten again by the next ligation, so a run of
+        // ligatures over the same marks is quadratic; charge the walk once.
+        ctx.buffer->charge_ops(walked);
+    }
+
+    return true;
+}
+
 } // namespace harfrust::ot

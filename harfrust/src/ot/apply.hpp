@@ -266,4 +266,20 @@ bool match_glyph(GlyphInfo& info, uint32_t value);
 /// Port of `match_always`.
 bool match_always(GlyphInfo& info, uint32_t value);
 
+/// Port of read-fonts' `SequenceLookupRecord`: a context rule's "apply lookup
+/// `lookup_list_index` at sequence position `sequence_index`".
+struct SequenceLookupRecord {
+    uint16_t sequence_index = 0;
+    uint16_t lookup_list_index = 0;
+};
+
+/// Port of `apply_lookup`: applies a context rule's nested lookups, shifting the
+/// recorded match positions when one of them changes the buffer length.
+void apply_lookup(ApplyContext& ctx, size_t input_len, size_t match_end,
+                  std::span<const SequenceLookupRecord> lookups);
+
+/// Port of `ligate_input`: replaces `count` matched glyphs with one ligature.
+std::optional<bool> ligate_input(ApplyContext& ctx, size_t count, size_t match_end,
+                                 uint8_t total_component_count, uint32_t lig_glyph);
+
 } // namespace harfrust::ot
