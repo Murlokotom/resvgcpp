@@ -89,7 +89,11 @@ std::optional<ParsedRule> parse_rule(std::span<const uint8_t> data,
 
 void read_rule_sets(std::span<const uint8_t> data, size_t sets_count,
                     const RuleLayout& layout, size_t width, size_t sets_offsets_at,
-                    std::vector<RuleSet>& out) {
+                    std::vector<RuleSet>& out, Budget& budget) {
+    // Port of `charge_rules`: pay for every set and rule unconditionally, so no
+    // early exit can leave a retained rule uncharged. `charge_rules` walks and
+    // charges; the parse below is that walk.
+    if (!budget.work(sets_count)) return;
     out.clear();
     out.resize(sets_count);
     for (size_t set_index = 0; set_index < sets_count; ++set_index) {
@@ -103,6 +107,7 @@ void read_rule_sets(std::span<const uint8_t> data, size_t sets_count,
         const auto count = Uints::at(set_data, 0, 1, 2);
         if (!count.has_value()) continue;
         const size_t n = count->get(0).value();
+        if (!budget.work(n)) return;
         for (size_t r = 0; r < n; ++r) {
             const auto rule_offset =
                 Uints::at(set_data, 2 + r * layout.offset_width, 1, layout.offset_width);
@@ -111,6 +116,13 @@ void read_rule_sets(std::span<const uint8_t> data, size_t sets_count,
             if (rule_at >= set_data.size()) continue;
             if (auto rule = parse_rule(set_data.subspan(rule_at), layout, width);
                 rule.has_value()) {
+                // Port of `ParsedRule::byte_len`: the counts, the value arrays
+                // and the lookup records.
+                const size_t counts = rule->chained ? 8 : 4;
+                const size_t values =
+                    (rule->backtrack.size() + rule->input.size() + rule->lookahead.size()) *
+                    width;
+                if (!budget.work(counts + values + rule->records.size() * 4)) return;
                 out[set_index].rules.push_back(std::move(*rule));
             }
         }

@@ -114,7 +114,12 @@ std::optional<bool> ApplyContext::recurse(uint16_t sub_lookup_index) {
     // ported has no subtables and cannot apply, which is `None` here.
     std::optional<bool> applied = std::nullopt;
     if (table != nullptr) {
-        if (auto lookup = build_lookup(*table, sub_lookup_index, is_subst)) {
+        // Port of the cached lookup resolution: the cache was built with a
+        // budget derived from the table size. The port builds per recursion, so
+        // it derives the same allowance each time; a hostile table is still
+        // bounded, which is the property the budget exists for.
+        Budget budget = Budget::for_table_bytes(table->data().size());
+        if (auto lookup = build_lookup(*table, sub_lookup_index, is_subst, budget)) {
             lookup_props = lookup->props_bits();
             update_matchers();
             applied = lookup->apply(*this, false);

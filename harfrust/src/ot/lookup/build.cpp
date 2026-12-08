@@ -610,7 +610,8 @@ bool read_mark_mark_pos(std::span<const uint8_t> data, CachedSubtable& out) {
 /// Reads one context rule at `data`; `width` is the size of a value (2 for the
 /// original formats, 3 for the extended ones).
 
-bool read_sequence_context_1(std::span<const uint8_t> data, CachedSubtable& out) {
+bool read_sequence_context_1(std::span<const uint8_t> data, CachedSubtable& out,
+                            Budget& budget) {
     const auto format = Uints::at(data, 0, 1, 2);
     if (!format.has_value() || format->get(0).value() != 1) return false;
     const auto coverage_offset = Uints::at(data, 2, 1, 2);
@@ -625,13 +626,14 @@ bool read_sequence_context_1(std::span<const uint8_t> data, CachedSubtable& out)
     out.chain_rules.layout = RuleLayout{false, 2};
     out.chain_rules.uses_classes = false;
     read_rule_sets(data, set_count->get(0).value(), out.chain_rules.layout, 2, 6,
-                   out.chain_rules.rule_sets);
+                   out.chain_rules.rule_sets, budget);
     return true;
 }
 
 /// Port of `ChainContext1` for a *chained* sequence context: format 1.
 
-bool read_chained_sequence_context_1(std::span<const uint8_t> data, CachedSubtable& out) {
+bool read_chained_sequence_context_1(std::span<const uint8_t> data, CachedSubtable& out,
+                                    Budget& budget) {
     const auto format = Uints::at(data, 0, 1, 2);
     if (!format.has_value() || format->get(0).value() != 1) return false;
     const auto coverage_offset = Uints::at(data, 2, 1, 2);
@@ -646,13 +648,14 @@ bool read_chained_sequence_context_1(std::span<const uint8_t> data, CachedSubtab
     out.chain_rules.layout = RuleLayout{true, 2};
     out.chain_rules.uses_classes = false;
     read_rule_sets(data, set_count->get(0).value(), out.chain_rules.layout, 2, 6,
-                   out.chain_rules.rule_sets);
+                   out.chain_rules.rule_sets, budget);
     return true;
 }
 
 /// Port of `ChainContext2` for a *plain* class sequence context: format 2.
 
-bool read_sequence_context_2(std::span<const uint8_t> data, CachedSubtable& out) {
+bool read_sequence_context_2(std::span<const uint8_t> data, CachedSubtable& out,
+                            Budget& budget) {
     const auto format = Uints::at(data, 0, 1, 2);
     if (!format.has_value() || format->get(0).value() != 2) return false;
     const auto coverage_offset = Uints::at(data, 2, 1, 2);
@@ -674,13 +677,14 @@ bool read_sequence_context_2(std::span<const uint8_t> data, CachedSubtable& out)
         out.chain_rules.input_class = ClassDef::new_(data.subspan(cd_at));
     }
     read_rule_sets(data, set_count->get(0).value(), out.chain_rules.layout, 2, 8,
-                   out.chain_rules.rule_sets);
+                   out.chain_rules.rule_sets, budget);
     return true;
 }
 
 /// Port of `ChainContext2` for a *chained* class sequence context: format 2.
 
-bool read_chained_sequence_context_2(std::span<const uint8_t> data, CachedSubtable& out) {
+bool read_chained_sequence_context_2(std::span<const uint8_t> data, CachedSubtable& out,
+                                    Budget& budget) {
     const auto format = Uints::at(data, 0, 1, 2);
     if (!format.has_value() || format->get(0).value() != 2) return false;
     const auto coverage_offset = Uints::at(data, 2, 1, 2);
@@ -710,7 +714,7 @@ bool read_chained_sequence_context_2(std::span<const uint8_t> data, CachedSubtab
         out.chain_rules.lookahead_class = ClassDef::new_(data.subspan(at));
     }
     read_rule_sets(data, set_count->get(0).value(), out.chain_rules.layout, 2, 12,
-                   out.chain_rules.rule_sets);
+                   out.chain_rules.rule_sets, budget);
     return true;
 }
 
@@ -815,9 +819,16 @@ void fill_digest_from_coverage(CachedSubtable& out) {
 
 
 
-std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index, bool is_subst) {
+std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
+                                         bool is_subst, Budget& budget) {
     const Lookup* lookup = table.lookup(index);
     if (!lookup) return std::nullopt;
+
+    // Port of `build_lookup_at`: charge the lookup itself before reading it, so
+    // a font whose offsets alias one long subtable is bounded here.
+    if (!budget.work(1)) return std::nullopt;
+    if (!budget.work(lookup->subtable_offsets.size())) return std::nullopt;
+    if (!budget.alloc<CachedSubtable>(lookup->subtable_offsets.size())) return std::nullopt;
 
     CachedLookup cached;
     cached.is_subst = is_subst;
@@ -903,15 +914,15 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             // SequenceContext: formats 1, 2 and 3.
             const auto format = Uints::at(data, 0, 1, 2);
             const uint32_t f = format.has_value() ? format->get(0).value() : 0;
-            if (f == 1) ok = read_sequence_context_1(data, subtable);
-            else if (f == 2) ok = read_sequence_context_2(data, subtable);
+            if (f == 1) ok = read_sequence_context_1(data, subtable, budget);
+            else if (f == 2) ok = read_sequence_context_2(data, subtable, budget);
             else if (f == 3) ok = read_sequence_context_3(data, subtable);
         } else if ((is_subst && lookup->lookup_type == 6) || (!is_subst && lookup->lookup_type == 8)) {
             // ChainedSequenceContext: formats 1, 2 and 3.
             const auto format = Uints::at(data, 0, 1, 2);
             const uint32_t f = format.has_value() ? format->get(0).value() : 0;
-            if (f == 1) ok = read_chained_sequence_context_1(data, subtable);
-            else if (f == 2) ok = read_chained_sequence_context_2(data, subtable);
+            if (f == 1) ok = read_chained_sequence_context_1(data, subtable, budget);
+            else if (f == 2) ok = read_chained_sequence_context_2(data, subtable, budget);
             else if (f == 3) ok = read_chained_sequence_context_3(data, subtable);
         }
 

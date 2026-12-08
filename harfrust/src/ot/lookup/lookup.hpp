@@ -19,6 +19,7 @@
 #include <span>
 #include <vector>
 
+#include "budget.hpp"
 #include "ot/apply.hpp"
 #include "ot/gpos/mod.hpp"
 #include "ot/layout.hpp"
@@ -454,7 +455,7 @@ public:
 /// Port of `Rules::read` for a whole rule-set array.
 void read_rule_sets(std::span<const uint8_t> data, size_t sets_count,
                     const RuleLayout& layout, size_t width, size_t sets_offsets_at,
-                    std::vector<RuleSet>& out);
+                    std::vector<RuleSet>& out, Budget& budget);
 
 /// Reads a count and that many coverage offsets.
 [[nodiscard]] std::vector<Coverage> read_coverage_list(std::span<const uint8_t> data,
@@ -481,6 +482,6 @@ bool apply_pair(ApplyContext& ctx, size_t second_index, size_t buf_idx,
 /// whose type is not ported yields a lookup with no subtables, so it can never
 /// apply — the same effect as upstream skipping an unreadable subtable.
 std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
-                                         bool is_subst);
+                                         bool is_subst, Budget& budget);
 
 } // namespace harfrust::ot
