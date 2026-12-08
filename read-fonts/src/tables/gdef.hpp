@@ -104,13 +104,18 @@ public:
     /// Port of `mark_glyph_set_count`.
     [[nodiscard]] uint16_t mark_glyph_set_count() const { return *data_.read_u16(2); }
 
-    /// Port of `mark_glyph_set_offsets`: the Coverage offset at `index`,
-    /// validated against the table length as read-fonts does.
-    [[nodiscard]] std::optional<uint16_t> mark_glyph_set_offset(size_t index) const {
+    /// Port of `mark_glyph_set_offsets`: the Coverage offset at `index`.
+    ///
+    /// The offsets are `Offset32`, not `Offset16`: `MarkGlyphSetsFormat1` is
+    /// `format(2) count(2) coverageOffsets[count](Offset32)`. Reading them as
+    /// 16-bit took the high half of each offset (0, 20, 0, 216 instead of 20,
+    /// 216, 250, 440), so every mark glyph set pointed at the wrong bytes and
+    /// `is_mark_glyph` answered "no" for glyphs the set contains.
+    [[nodiscard]] std::optional<uint32_t> mark_glyph_set_offset(size_t index) const {
         if (index >= mark_glyph_set_count()) return std::nullopt;
-        const size_t at = 4 + index * 2;
-        if (at + 2 > data_.len()) return std::nullopt;
-        return data_.read_u16(at);
+        const size_t at = 4 + index * 4;
+        if (at > data_.len() || data_.len() - at < 4) return std::nullopt;
+        return data_.read_u32(at);
     }
 
     [[nodiscard]] const FontData& data() const { return data_; }
