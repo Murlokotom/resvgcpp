@@ -168,11 +168,12 @@ Source: crate `harfrust` 0.16.1.
   (including its in-place output mode), `SetDigest`, `Scale`, the GSUB/GPOS
   layout headers, Coverage/ClassDef, `OtData` (GDEF glyph classes and mark sets),
   all of `ot/apply`'s matcher and application core, the pass loops
-  (`apply_forward`/`apply_backward`/`apply_string`) and `CachedLookup` with all
-  five GSUB lookup types plus GPOS `SinglePos` and `PairPos`.
-  Not done: the remaining GPOS kinds (CursivePos, MarkBasePos, MarkLigPos,
-  MarkMarkPos) and the context kinds, and the shapers, so configuring with
-  `PORTED` stops with an explicit error instead of building a library that
+  (`apply_forward`/`apply_backward`/`apply_string`), `CachedLookup` with all
+  five GSUB lookup types and all six GPOS position kinds plus the context
+  kinds, normalisation, the fallback positioner, and the Hebrew, Hangul, Thai
+  and Arabic shapers.
+  Not done: the plan (`planner.rs`, `plan.rs`) and `shape.rs`, so configuring
+  with `PORTED` stops with an explicit error instead of building a library that
   cannot shape text.
 
 **Two CMake targets** because both backends define the same `harfrust::`
