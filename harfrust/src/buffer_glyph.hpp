@@ -297,6 +297,18 @@ struct GlyphInfo {
     [[nodiscard]] bool is_hidden() const {
         return (unicode_props & unicode_props_bits::HIDDEN) != 0;
     }
+    /// Port of `unhide`: clears the hidden bit (the CGJ path uses it).
+    void unhide() { unicode_props &= uint16_t(~unicode_props_bits::HIDDEN); }
+    /// Port of `set_variation_selector`.
+    void set_variation_selector(bool customize) {
+        if (customize) {
+            set_general_category(unicode::GeneralCategory::FORMAT);
+            unicode_props |= unicode_props_bits::CF_VS;
+        } else {
+            // Reset to the original condition.
+            set_general_category(unicode::GeneralCategory::NON_SPACING_MARK);
+        }
+    }
     /// Port of `is_continuation`.
     [[nodiscard]] bool is_continuation() const {
         return (unicode_props & unicode_props_bits::CONTINUATION) != 0;

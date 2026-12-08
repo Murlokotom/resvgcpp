@@ -71,6 +71,7 @@ set(_harfrust_ported_sources
   src/ot/shaper/thai.cpp
   src/ot/shaper/arabic.cpp
   src/shaper_font.cpp
+  src/normalize.cpp
   src/ot/gpos/mod.cpp
 )
 

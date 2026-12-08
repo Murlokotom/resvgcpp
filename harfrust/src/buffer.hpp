@@ -134,6 +134,14 @@ public:
     /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT`: set once any GPOS
     /// lookup attaches a glyph, which `position_finish_offsets` checks.
     static constexpr uint32_t SCRATCH_FLAG_HAS_GPOS_ATTACHMENT = 0x00000008;
+    /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_SPACE_FALLBACK`.
+    static constexpr uint32_t SCRATCH_FLAG_HAS_SPACE_FALLBACK = 0x00000010;
+    /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_CGJ`.
+    static constexpr uint32_t SCRATCH_FLAG_HAS_CGJ = 0x00000020;
+    /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK`.
+    static constexpr uint32_t SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK = 0x00000040;
+    /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_CONTINUATIONS`.
+    static constexpr uint32_t SCRATCH_FLAG_HAS_CONTINUATIONS = 0x00000080;
 
     /// Port of `scratch_flags`.
     [[nodiscard]] uint32_t scratch_flags() const { return scratch_flags_; }
@@ -274,6 +282,27 @@ public:
 
     /// Port of `delete_glyph` and `delete_glyphs_inplace`.
     void delete_glyph();
+    /// Port of `Buffer::sort`.
+    template <typename Cmp>
+    void sort_impl(size_t start, size_t end, Cmp cmp) {
+        for (size_t i = start + 1; i < end; ++i) {
+            if (i >= info_.size()) {
+                index_failed();
+                return;
+            }
+            const GlyphInfo item = info_[i];
+            size_t j = i;
+            while (j > start && j - 1 < info_.size() && cmp(info_[j - 1], item)) --j;
+            if (i == j) continue;
+            merge_clusters(j, i + 1);
+            if (i < info_.size() && j <= i) {
+                const GlyphInfo moved = info_[i];
+                for (size_t k = i; k > j; --k) info_[k] = info_[k - 1];
+                info_[j] = moved;
+            }
+        }
+    }
+
     /// Port of `delete_glyphs_inplace`. A template because Rust takes a
     /// closure; the body is here so it can be inlined per call site.
     template <typename Filter>
@@ -334,6 +363,14 @@ public:
     void merge_out_clusters(size_t start, size_t end);
     /// Port of `merge_out_grapheme_clusters`.
     void merge_out_grapheme_clusters(size_t start, size_t end);
+    /// Port of `sort`: a stable insertion sort over `info_[start..end]` using the
+    /// Rust predicate (`cmp(prev, item)` means "move item before prev").
+    template <typename Cmp>
+    void sort(size_t start, size_t end, Cmp cmp) {
+        sort_impl(start, end, cmp);
+    }
+    /// Port of the `out_len -= 1` normalisation does after merging a composition.
+    void shrink_out_len(size_t n) { out_len_ -= n; }
     void unsafe_to_break(size_t start, size_t end);
     /// Port of `unsafe_to_break_from_outbuffer`: the range is output-buffer
     /// indices, split across the out-buffer and the remaining input.
