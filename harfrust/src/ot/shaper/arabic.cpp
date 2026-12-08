@@ -346,6 +346,61 @@ void reorder_marks_arabic(Buffer& buffer, size_t start, size_t end) {
     reorder_modifier_combining_marks(buffer, start, end);
 }
 
+/// Port of `ARABIC_FEATURES`.
+constexpr std::array<harfrust::Tag, 7> ARABIC_FEATURES = {
+    harfrust::Tag::from_bytes("isol"), harfrust::Tag::from_bytes("fina"), harfrust::Tag::from_bytes("fin2"),
+    harfrust::Tag::from_bytes("fin3"), harfrust::Tag::from_bytes("medi"), harfrust::Tag::from_bytes("med2"),
+    harfrust::Tag::from_bytes("init"),
+};
+
+/// Port of `feature_is_syriac`.
+constexpr bool feature_is_syriac(harfrust::Tag tag) {
+    return tag.value == harfrust::Tag::from_bytes("fin2").value ||
+           tag.value == harfrust::Tag::from_bytes("fin3").value ||
+           tag.value == harfrust::Tag::from_bytes("med2").value;
+}
+
+/// Port of `data_create_arabic`.
+std::shared_ptr<void> arabic_create_data(const harfrust::ShapePlan& plan) {
+    auto out = std::make_shared<ArabicShapePlan>();
+
+    out->has_stch = false;
+    bool do_fallback = plan.script.has_value() && *plan.script == Script::ARABIC;
+
+    for (size_t i = 0; i < ARABIC_FEATURES.size(); ++i) {
+        out->mask_array[i] = plan.ot_map.get_1_mask(ARABIC_FEATURES[i]);
+        do_fallback = do_fallback && (feature_is_syriac(ARABIC_FEATURES[i]) ||
+                                      plan.ot_map.needs_fallback(ARABIC_FEATURES[i]));
+    }
+    out->mask_array[7] = 0;
+    out->do_fallback = do_fallback;
+    return out;
+}
+
+/// Port of `setup_masks_arabic_plan`: run the joining machine, then give every
+/// glyph the mask of the form it took. The masks come from the plan data, as
+/// upstream takes them.
+void setup_masks_arabic_plan(const harfrust::ShapePlan& plan, Buffer& buffer) {
+    if (plan.data == nullptr) {
+        // A plan built without the shaper's data cannot have the masks; upstream
+        // would have panicked here, so the port treats it as an internal error
+        // rather than silently shaping without joining.
+        buffer.index_failed();
+        return;
+    }
+    const ArabicShapePlan& arabic_plan = plan.data_as<ArabicShapePlan>();
+
+    if (!arabic_joining(buffer)) buffer.index_failed();
+
+    if (plan.script.has_value() && *plan.script == Script::MONGOLIAN) {
+        mongolian_variation_selectors(buffer);
+    }
+
+    for (GlyphInfo& info : buffer.info_slice_mut()) {
+        info.mask |= arabic_plan.mask_array[info.get_arabic_shaping_action() & 7];
+    }
+}
+
 /// Port of `deallocate_buffer_var`: the shaping action is not needed after the
 /// joining features have been applied.
 std::optional<bool> deallocate_buffer_var(const harfrust::ShapePlan& /*plan*/,
@@ -359,6 +414,7 @@ std::optional<bool> deallocate_buffer_var(const harfrust::ShapePlan& /*plan*/,
 std::optional<bool> record_stch(const harfrust::ShapePlan& plan, const ShaperFont& /*font*/,
                                 Buffer& buffer) {
     if (plan.data == nullptr) return false;
+    if (!plan.data_as<ArabicShapePlan>().has_stch) return false;
 
     bool has_stch = false;
     for (GlyphInfo& info : buffer.info_slice_mut()) {
@@ -576,20 +632,6 @@ void postprocess_glyphs_arabic(const harfrust::ShapePlan& /*plan*/, const Shaper
     apply_stch(font, buffer);
 }
 
-/// Port of `ARABIC_FEATURES`.
-constexpr std::array<harfrust::Tag, 7> ARABIC_FEATURES = {
-    harfrust::Tag::from_bytes("isol"), harfrust::Tag::from_bytes("fina"), harfrust::Tag::from_bytes("fin2"),
-    harfrust::Tag::from_bytes("fin3"), harfrust::Tag::from_bytes("medi"), harfrust::Tag::from_bytes("med2"),
-    harfrust::Tag::from_bytes("init"),
-};
-
-/// Port of `feature_is_syriac`.
-constexpr bool feature_is_syriac(harfrust::Tag tag) {
-    return tag.value == harfrust::Tag::from_bytes("fin2").value ||
-           tag.value == harfrust::Tag::from_bytes("fin3").value ||
-           tag.value == harfrust::Tag::from_bytes("med2").value;
-}
-
 /// Port of `arabic.rs`'s `collect_features`, for Arabic.
 ///
 /// The Syriac branch of the same function is not ported: no corpus font is
@@ -683,15 +725,19 @@ void setup_masks_arabic(const harfrust::ShapePlan& plan, Buffer& buffer) {
 /// `setup_masks` runs the joining machine and gives each glyph the mask of the
 /// form it took; `reorder_marks` moves modifier combining marks to the front of
 /// their class block; `postprocess_glyphs` applies the `stch` stretch.
-/// `create_data` (the Syriac fallback plan) is not ported; it stays absent so
-/// `shape()` cannot call a hook that does nothing.
+///
+/// The Syriac/Arabic fallback shaper (`arabic_fallback.rs`) is not ported: it
+/// synthesises GSUB lookups for legacy fonts that ship no joining features, and
+/// no corpus font needs it. `do_fallback` is still computed, because the pause
+/// that would use it is present and its absence is otherwise invisible.
 const OtShaper ARABIC_SHAPER{
     .collect_features = collect_features_arabic,
     .override_features = nullptr,
+    .create_data = arabic_create_data,
     .preprocess_text = nullptr,
     .postprocess_glyphs = postprocess_glyphs_arabic,
     .normalization_preference = NormalizationMode::Auto,
-    .setup_masks = setup_masks_arabic,
+    .setup_masks = setup_masks_arabic_plan,
     .gpos_tag = std::nullopt,
     .reorder_marks = reorder_marks_arabic,
     .zero_width_marks = ZeroWidthMarks::ByGdefLate,

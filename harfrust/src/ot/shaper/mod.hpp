@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -223,6 +224,26 @@ using PauseFn = std::optional<bool> (*)(const ShapePlan& plan, const ShaperFont&
 /// Port of `syllabic.rs`'s `syllabic_clear_var`, a GSUB pause.
 [[nodiscard]] std::optional<bool> syllabic_clear_var(const ShapePlan& plan,
                                                      const ShaperFont& font, Buffer& buffer);
+
+/// Port of `ArabicShapePlan`: the Arabic shaper's plan data.
+///
+/// Rust also carries a lazily built `fallback_plan` for the Syriac/Arabic
+/// fallback shaper. That shaper is not ported (no corpus font needs it), so the
+/// field is absent rather than stubbed.
+struct ArabicShapePlan {
+    /// One mask per `ARABIC_FEATURES` entry, plus a zero for `NONE`.
+    std::array<Mask, 8> mask_array{};
+    bool do_fallback = false;
+    bool has_stch = false;
+};
+
+/// Port of `data_create_arabic`.
+[[nodiscard]] std::shared_ptr<void> arabic_create_data(const ShapePlan& plan);
+
+/// Port of `record_stch`: after `stch` runs, mark what multiplied as a stretch
+/// tile. Exposed so the recording itself can be tested.
+[[nodiscard]] std::optional<bool> record_stch(const ShapePlan& plan, const ShaperFont& font,
+                                              Buffer& buffer);
 
 /// Port of `apply_stch`: the `stch` justification stretch, exposed so it can be
 /// driven directly (no corpus font has the feature).
