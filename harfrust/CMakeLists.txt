@@ -75,6 +75,8 @@ set(_harfrust_ported_sources
   src/shaper_font.cpp
   src/normalize.cpp
   src/fallback.cpp
+  src/plan.cpp
+  src/planner.cpp
   src/ot/gpos/mod.cpp
 )
 

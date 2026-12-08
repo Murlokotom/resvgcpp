@@ -18,8 +18,11 @@
 #include <vector>
 
 #include "fixed.hpp"
+#include "language.hpp"
 #include "ot/layout.hpp"
 #include "ot/mod.hpp"
+#include "script.hpp"
+#include "shaper_font.hpp"
 #include "types.hpp"
 
 namespace harfrust::ot {
@@ -60,7 +63,8 @@ inline constexpr uint32_t F_PER_SYLLABLE = 0x0040;
 
 /// Port of `FeatureMap`: one requested feature, resolved against both tables.
 struct FeatureMap {
-    read_fonts::types::Tag tag;
+    /// `harfrust::Tag`, which is what the planner compares with.
+    harfrust::Tag tag;
     /// The feature index in GSUB and GPOS, when the feature is there.
     std::array<std::optional<uint16_t>, 2> index{};
     /// The stage each table applies it in.
@@ -137,24 +141,24 @@ public:
 
     /// Port of `get_mask`: the mask and shift of a feature, `(0, 0)` when the
     /// map has no such feature.
-    [[nodiscard]] std::pair<Mask, uint32_t> get_mask(read_fonts::types::Tag tag) const;
+    [[nodiscard]] std::pair<Mask, uint32_t> get_mask(harfrust::Tag tag) const;
 
     /// Port of `get_1_mask`.
-    [[nodiscard]] Mask get_1_mask(read_fonts::types::Tag tag) const;
+    [[nodiscard]] Mask get_1_mask(harfrust::Tag tag) const;
 
     /// Port of `is_global`.
-    [[nodiscard]] bool is_global(read_fonts::types::Tag tag) const;
+    [[nodiscard]] bool is_global(harfrust::Tag tag) const;
 
     /// Port of `needs_fallback`.
-    [[nodiscard]] bool needs_fallback(read_fonts::types::Tag tag) const;
+    [[nodiscard]] bool needs_fallback(harfrust::Tag tag) const;
 
     /// Port of `get_feature_index`: the feature's index in one table.
     [[nodiscard]] std::optional<uint16_t> get_feature_index(LayoutTableKind kind,
-                                                            read_fonts::types::Tag tag) const;
+                                                            harfrust::Tag tag) const;
 
     /// Port of `get_feature_stage`.
     [[nodiscard]] std::optional<size_t> get_feature_stage(LayoutTableKind kind,
-                                                          read_fonts::types::Tag tag) const;
+                                                          harfrust::Tag tag) const;
 
     /// Port of `stages`.
     [[nodiscard]] const std::vector<StageMap>& stages(LayoutTableKind kind) const {
@@ -195,6 +199,97 @@ private:
     std::array<std::vector<LookupMap>, 2> lookups_{};
     std::array<std::vector<StageMap>, 2> stages_{};
     std::array<std::optional<uint32_t>, 2> feature_variations_{};
+};
+
+/// Port of `LookupCollector`, forward-declared for `OtMapBuilder`.
+class LookupCollector;
+
+/// Port of `OtMapBuilder`: the half of `map.rs` that turns requested features
+/// into an `OtMap`.
+class OtMapBuilder {
+public:
+    /// Port of `OtMapBuilder::new`.
+    OtMapBuilder(const harfrust::LayoutData& layout, std::optional<harfrust::Script> script,
+                 const harfrust::Language* language);
+
+    /// Port of `chosen_script`.
+    [[nodiscard]] std::optional<read_fonts::types::Tag> chosen_script(
+        LayoutTableKind kind) const {
+        return chosen_script_[index_of(kind)];
+    }
+
+    /// Port of `has_feature`.
+    [[nodiscard]] bool has_feature(harfrust::Tag tag) const;
+
+    /// Port of `add_feature`.
+    void add_feature(harfrust::Tag tag, uint32_t flags, uint32_t value);
+
+    /// Port of `enable_feature`.
+    void enable_feature(harfrust::Tag tag, uint32_t flags, uint32_t value) {
+        add_feature(tag, flags | feature_flags::F_GLOBAL, value);
+    }
+
+    /// Port of `disable_feature`.
+    void disable_feature(harfrust::Tag tag) {
+        add_feature(tag, feature_flags::F_GLOBAL, 0);
+    }
+
+    /// Port of `add_gsub_pause` / `add_gpos_pause`.
+    void add_gsub_pause(void* pause) { add_pause(LayoutTableKind::Gsub, pause); }
+    void add_gpos_pause(void* pause) { add_pause(LayoutTableKind::Gpos, pause); }
+
+    /// Port of `compile`.
+    [[nodiscard]] OtMap compile();
+
+    /// Port of the `is_simple` flag: the planner clears it when a feature hook
+    /// or a user feature is present, which is what makes the sort order
+    /// observable.
+    bool is_simple = false;
+
+private:
+    /// Port of `FeatureInfo`.
+    struct FeatureInfo {
+        read_fonts::types::Tag tag;
+        size_t seq = 0;
+        uint32_t max_value = 1;
+        uint32_t flags = feature_flags::F_NONE;
+        uint32_t default_value = 0;
+        std::array<size_t, 2> stage{0, 0};
+
+        friend bool operator<(const FeatureInfo& a, const FeatureInfo& b) {
+            if (a.tag.value != b.tag.value) return a.tag.value < b.tag.value;
+            return a.seq < b.seq;
+        }
+    };
+
+    /// Port of `StageInfo`.
+    struct StageInfo {
+        size_t index = 0;
+        void* pause_func = nullptr;
+    };
+
+    void add_pause(LayoutTableKind kind, void* pause);
+    void dedup_feature_infos();
+    [[nodiscard]] std::vector<std::array<std::optional<uint16_t>, 2>> find_language_features()
+        const;
+    void collect_feature_maps(
+        const std::array<std::optional<read_fonts::types::Tag>, 2>& required_tag,
+        std::vector<FeatureMap>& out, std::array<size_t, 2>& required_stage, Mask& global_mask);
+    void collect_lookup_stages(const std::vector<FeatureMap>& features,
+                               const std::array<std::optional<uint16_t>, 2>& required_index,
+                               const std::array<size_t, 2>& required_stage, OtMap& out);
+    bool add_lookups(LookupCollector& lookups, LayoutTableKind kind, uint16_t feature_index,
+                     uint32_t mask, bool auto_zwnj, bool auto_zwj, bool random,
+                     bool per_syllable) const;
+
+    harfrust::LayoutData layout_;
+    std::array<bool, 2> found_script_{};
+    std::array<std::optional<uint16_t>, 2> script_index_{};
+    std::array<std::optional<read_fonts::types::Tag>, 2> chosen_script_{};
+    std::array<std::optional<uint16_t>, 2> lang_index_{};
+    std::array<size_t, 2> current_stage_{};
+    std::vector<FeatureInfo> feature_infos_;
+    std::array<std::vector<StageInfo>, 2> stages_{};
 };
 
 /// Port of `LookupCollector`.

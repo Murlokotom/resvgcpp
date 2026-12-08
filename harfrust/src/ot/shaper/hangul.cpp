@@ -12,6 +12,8 @@
 
 #include "buffer_glyph.hpp"
 #include "ot/shaper/mod.hpp"
+#include "planner.hpp"
+#include "tag.hpp"
 #include "shaper_font.hpp"
 
 namespace harfrust::ot {
@@ -319,5 +321,24 @@ const OtShaper HANGUL_SHAPER{
     .zero_width_marks = ZeroWidthMarks::None,
     .fallback_position = true,
 };
+
+/// Port of `collect_features_hangul`.
+void collect_features_hangul(void* planner_ptr) {
+    ShapePlanner& planner = *static_cast<ShapePlanner*>(planner_ptr);
+    planner.ot_map.add_feature(Tag::from_bytes("ljmo"), feature_flags::F_NONE, 1);
+    planner.ot_map.add_feature(Tag::from_bytes("vjmo"), feature_flags::F_NONE, 1);
+    planner.ot_map.add_feature(Tag::from_bytes("tjmo"), feature_flags::F_NONE, 1);
+}
+
+/// Port of `override_features_hangul`.
+///
+/// Uniscribe does not apply `calt` for Hangul, and some fonts put every jamo
+/// lookup in it. Rather than disabling `calt` for the whole run, a mask is
+/// allocated and cleared on jamo only (in `setup_masks_hangul`), which keeps
+/// jamo out of reach of those lookups while the rest of the run keeps `calt`.
+void override_features_hangul(void* planner_ptr) {
+    ShapePlanner& planner = *static_cast<ShapePlanner*>(planner_ptr);
+    planner.ot_map.add_feature(Tag::from_bytes("calt"), feature_flags::F_NONE, 1);
+}
 
 } // namespace harfrust::ot

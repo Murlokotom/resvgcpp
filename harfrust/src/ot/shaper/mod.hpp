@@ -60,6 +60,15 @@ inline constexpr size_t MAX_COMBINING_MARKS = 32;
 /// arrive with `shape()`.
 struct ShapePlan;
 
+/// Port of `collect_features` / `override_features`: the hooks that add
+/// features to a plan's map.
+///
+/// The planner lives in `harfrust::ShapePlanner`, and this header cannot include
+/// it (it includes this one). The hook therefore takes the planner as a void
+/// pointer, which the planner casts back; the alternative — threading a new
+/// interface — would not match Rust, where the hook is `fn(&mut ShapePlanner)`.
+using CollectFeaturesFn = void (*)(void* planner);
+
 using PreprocessTextFn = std::optional<bool> (*)(Buffer& buffer);
 using PostprocessGlyphsFn = void (*)(Buffer& buffer);
 using SetupMasksFn = void (*)(Buffer& buffer);
@@ -71,8 +80,10 @@ using ReorderMarksFn = void (*)(Buffer& buffer, size_t start, size_t end);
 /// rather than stubbed, so `shape()` cannot silently call a hook that does
 /// nothing. Each field notes the Rust name it mirrors.
 struct OtShaper {
-    /// Rust `collect_features`: None until the planner is ported.
-    /// Rust `override_features`: None until the planner is ported.
+    /// Port of `collect_features`.
+    CollectFeaturesFn collect_features = nullptr;
+    /// Port of `override_features`.
+    CollectFeaturesFn override_features = nullptr;
     /// Rust `create_data`: None; the port has no plan data yet.
     /// Port of `preprocess_text`.
     PreprocessTextFn preprocess_text = nullptr;
@@ -99,6 +110,17 @@ extern const OtShaper DEFAULT_SHAPER;
 extern const OtShaper HEBREW_SHAPER;
 extern const OtShaper HANGUL_SHAPER;
 extern const OtShaper THAI_SHAPER;
+extern const OtShaper ARABIC_SHAPER;
+extern const OtShaper ARABIC_SHAPER;
+
+/// Port of `hangul.rs`'s `collect_features_hangul`.
+void collect_features_hangul(void* planner);
+
+/// Port of `hangul.rs`'s `override_features_hangul`.
+void override_features_hangul(void* planner);
+
+/// Port of `arabic.rs`'s `collect_features` for the Arabic script itself.
+void collect_features_arabic(void* planner);
 
 /// Port of `hebrew.rs`'s `compose`: Hebrew presentation-form shaping on top of
 /// Unicode composition.

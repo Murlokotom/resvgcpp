@@ -19,98 +19,7 @@
 
 namespace harfrust::ot {
 
-namespace {
 
-/// Port of `FeatureInfo`.
-struct FeatureInfo {
-    read_fonts::types::Tag tag;
-    /// Sequence number, used for stable sorting only.
-    size_t seq = 0;
-    uint32_t max_value = 1;
-    uint32_t flags = feature_flags::F_NONE;
-    /// For non-global features, what unset glyphs take.
-    uint32_t default_value = 0;
-    /// GSUB/GPOS.
-    std::array<size_t, 2> stage{0, 0};
-
-    friend bool operator<(const FeatureInfo& a, const FeatureInfo& b) {
-        if (a.tag.value != b.tag.value) return a.tag.value < b.tag.value;
-        return a.seq < b.seq;
-    }
-};
-
-/// Port of `StageInfo`.
-struct StageInfo {
-    size_t index = 0;
-    void* pause_func = nullptr;
-};
-
-} // namespace
-
-/// Port of `OtMapBuilder`. Declared here because only the planner builds one.
-class OtMapBuilder {
-public:
-    /// Port of `OtMapBuilder::new`.
-    OtMapBuilder(const LayoutData& layout, std::optional<Script> script,
-                 const Language* language);
-
-    /// Port of `chosen_script`.
-    [[nodiscard]] std::optional<read_fonts::types::Tag> chosen_script(
-        LayoutTableKind kind) const {
-        return chosen_script_[index_of(kind)];
-    }
-
-    /// Port of `has_feature`.
-    [[nodiscard]] bool has_feature(read_fonts::types::Tag tag) const;
-
-    /// Port of `add_feature`.
-    void add_feature(read_fonts::types::Tag tag, uint32_t flags, uint32_t value);
-
-    /// Port of `enable_feature`.
-    void enable_feature(read_fonts::types::Tag tag, uint32_t flags, uint32_t value) {
-        add_feature(tag, flags | feature_flags::F_GLOBAL, value);
-    }
-
-    /// Port of `disable_feature`.
-    void disable_feature(read_fonts::types::Tag tag) {
-        add_feature(tag, feature_flags::F_GLOBAL, 0);
-    }
-
-    /// Port of `add_gsub_pause` / `add_gpos_pause`.
-    void add_gsub_pause(void* pause) { add_pause(LayoutTableKind::Gsub, pause); }
-    void add_gpos_pause(void* pause) { add_pause(LayoutTableKind::Gpos, pause); }
-
-    /// Port of `compile`.
-    [[nodiscard]] OtMap compile();
-
-    /// Port of the `is_simple` flag: the planner clears it when a feature hook
-    /// or a user feature is present, which is what makes the sort order
-    /// observable.
-    bool is_simple = false;
-
-private:
-    void add_pause(LayoutTableKind kind, void* pause);
-    void dedup_feature_infos();
-    [[nodiscard]] std::vector<std::array<std::optional<uint16_t>, 2>> find_language_features() const;
-    void collect_feature_maps(const std::array<std::optional<read_fonts::types::Tag>, 2>& required_tag,
-                              std::vector<FeatureMap>& out,
-                              std::array<size_t, 2>& required_stage, Mask& global_mask);
-    void collect_lookup_stages(const std::vector<FeatureMap>& features,
-                               const std::array<std::optional<uint16_t>, 2>& required_index,
-                               const std::array<size_t, 2>& required_stage, OtMap& out);
-    bool add_lookups(LookupCollector& lookups, LayoutTableKind kind, uint16_t feature_index,
-                     uint32_t mask, bool auto_zwnj, bool auto_zwj, bool random,
-                     bool per_syllable) const;
-
-    LayoutData layout_;
-    std::array<bool, 2> found_script_{};
-    std::array<std::optional<uint16_t>, 2> script_index_{};
-    std::array<std::optional<read_fonts::types::Tag>, 2> chosen_script_{};
-    std::array<std::optional<uint16_t>, 2> lang_index_{};
-    std::array<size_t, 2> current_stage_{};
-    std::vector<FeatureInfo> feature_infos_;
-    std::array<std::vector<StageInfo>, 2> stages_{};
-};
 
 OtMapBuilder::OtMapBuilder(const LayoutData& layout, std::optional<Script> script,
                            const Language* language)
@@ -149,25 +58,27 @@ OtMapBuilder::OtMapBuilder(const LayoutData& layout, std::optional<Script> scrip
     }
 }
 
-bool OtMapBuilder::has_feature(read_fonts::types::Tag tag) const {
+bool OtMapBuilder::has_feature(harfrust::Tag tag) const {
     for (const auto kind : LAYOUT_TABLE_KINDS) {
         const LayoutTable* table = layout_.ot->layout_table(kind);
         if (table == nullptr) continue;
         const size_t idx = index_of(kind);
         if (!script_index_[idx].has_value()) continue;
-        if (language_feature_index(*table, *script_index_[idx], lang_index_[idx], tag).has_value()) {
+        if (language_feature_index(*table, *script_index_[idx], lang_index_[idx],
+                                   read_fonts::types::Tag{tag.value})
+            .has_value()) {
             return true;
         }
     }
     return false;
 }
 
-void OtMapBuilder::add_feature(read_fonts::types::Tag tag, uint32_t flags, uint32_t value) {
+void OtMapBuilder::add_feature(harfrust::Tag tag, uint32_t flags, uint32_t value) {
     // `Tag::is_null()`: an all-zero tag names nothing.
     if (tag.value == 0) return;
 
     FeatureInfo info;
-    info.tag = tag;
+    info.tag = read_fonts::types::Tag{tag.value};
     info.seq = feature_infos_.size();
     info.max_value = value;
     info.flags = flags;
@@ -338,7 +249,7 @@ void OtMapBuilder::collect_feature_maps(
         }
 
         FeatureMap feature;
-        feature.tag = info.tag;
+        feature.tag = harfrust::Tag(info.tag.value);
         feature.index = feature_index;
         feature.stage = info.stage;
         feature.shift = shift;

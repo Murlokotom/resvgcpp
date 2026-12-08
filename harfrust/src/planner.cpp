@@ -1,0 +1,208 @@
+// Port of harfrust-0.16.1/src/planner.rs
+
+#include "planner.hpp"
+
+#include <array>
+
+#include "ot/data.hpp"
+#include "ot/mod.hpp"
+#include "tag.hpp"
+
+namespace harfrust {
+
+namespace {
+
+using ot::feature_flags::F_GLOBAL;
+using ot::feature_flags::F_GLOBAL_HAS_FALLBACK;
+using ot::feature_flags::F_GLOBAL_MANUAL_JOINERS;
+using ot::feature_flags::F_GLOBAL_SEARCH;
+using ot::feature_flags::F_HAS_FALLBACK;
+using ot::feature_flags::F_MANUAL_JOINERS;
+using ot::feature_flags::F_NONE;
+using ot::feature_flags::F_RANDOM;
+
+/// Port of `COMMON_FEATURES`.
+constexpr std::array<std::pair<Tag, uint32_t>, 7> COMMON_FEATURES = {{
+    {Tag::from_bytes("abvm"), F_GLOBAL},
+    {Tag::from_bytes("blwm"), F_GLOBAL},
+    {Tag::from_bytes("ccmp"), F_GLOBAL},
+    {Tag::from_bytes("locl"), F_GLOBAL},
+    {Tag::from_bytes("mark"), F_GLOBAL_MANUAL_JOINERS},
+    {Tag::from_bytes("mkmk"), F_GLOBAL_MANUAL_JOINERS},
+    {Tag::from_bytes("rlig"), F_GLOBAL},
+}};
+
+/// Port of `HORIZONTAL_FEATURES`.
+constexpr std::array<std::pair<Tag, uint32_t>, 7> HORIZONTAL_FEATURES = {{
+    {Tag::from_bytes("calt"), F_GLOBAL},
+    {Tag::from_bytes("clig"), F_GLOBAL},
+    {Tag::from_bytes("curs"), F_GLOBAL},
+    {Tag::from_bytes("dist"), F_GLOBAL},
+    {Tag::from_bytes("kern"), F_GLOBAL_HAS_FALLBACK},
+    {Tag::from_bytes("liga"), F_GLOBAL},
+    {Tag::from_bytes("rclt"), F_GLOBAL},
+}};
+
+} // namespace
+
+ShapePlanner::ShapePlanner(const LayoutData& layout_, Direction direction_,
+                           std::optional<Script> script_, const Language* language_)
+    : layout(layout_),
+      direction(direction_),
+      script(script_),
+      language(language_ != nullptr ? std::optional<Language>(*language_) : std::nullopt),
+      ot_map(layout_, script_, language_) {
+    std::optional<Tag> gsub_script;
+    if (const auto chosen = ot_map.chosen_script(ot::LayoutTableKind::Gsub);
+        chosen.has_value()) {
+        gsub_script = Tag(chosen->value);
+    }
+    shaper = script.has_value() ? &ot::categorize(*script_, direction_, gsub_script)
+                                : &ot::DEFAULT_SHAPER;
+
+    script_zero_marks = shaper->zero_width_marks != ot::ZeroWidthMarks::None;
+    script_fallback_position = shaper->fallback_position;
+
+    // Port of the morx decision: `layout.aat.morx.is_some() || mort.is_some()`
+    // and then `direction.is_horizontal() || gsub.is_none()`. The port has no
+    // AAT tables, so the first half is false and `apply_morx` stays false.
+    apply_morx = false;
+}
+
+void ShapePlanner::collect_features(const std::vector<Feature>& user_features) {
+    ot_map.is_simple = true;
+
+    ot_map.enable_feature(Tag::from_bytes("rvrn"), F_NONE, 1);
+    ot_map.add_gsub_pause(nullptr);
+
+    switch (direction) {
+        case Direction::LeftToRight:
+            ot_map.enable_feature(Tag::from_bytes("ltra"), F_NONE, 1);
+            ot_map.enable_feature(Tag::from_bytes("ltrm"), F_NONE, 1);
+            break;
+        case Direction::RightToLeft:
+            ot_map.enable_feature(Tag::from_bytes("rtla"), F_NONE, 1);
+            ot_map.add_feature(Tag::from_bytes("rtlm"), F_NONE, 1);
+            break;
+        default: break;
+    }
+
+    // Automatic fractions.
+    ot_map.add_feature(Tag::from_bytes("frac"), F_NONE, 1);
+    ot_map.add_feature(Tag::from_bytes("numr"), F_NONE, 1);
+    ot_map.add_feature(Tag::from_bytes("dnom"), F_NONE, 1);
+
+    // Random alternates.
+    ot_map.enable_feature(Tag::from_bytes("rand"), F_RANDOM, ot::OT_MAP_MAX_VALUE);
+
+    // Tracking. A dummy feature lets a caller disable an AAT `trak` table.
+    ot_map.enable_feature(Tag::from_bytes("trak"), F_HAS_FALLBACK, 1);
+
+    ot_map.enable_feature(Tag::from_bytes("Harf"), F_NONE, 1);  // considered required
+    ot_map.enable_feature(Tag::from_bytes("HARF"), F_NONE, 1);  // considered discretionary
+
+    if (shaper->collect_features != nullptr) {
+        ot_map.is_simple = false;
+        shaper->collect_features(this);
+    }
+
+    ot_map.enable_feature(Tag::from_bytes("Buzz"), F_NONE, 1);
+    ot_map.enable_feature(Tag::from_bytes("BUZZ"), F_NONE, 1);
+
+    for (const auto& [tag, flags] : COMMON_FEATURES) {
+        ot_map.add_feature(tag, flags, 1);
+    }
+
+    if (is_horizontal(direction)) {
+        for (const auto& [tag, flags] : HORIZONTAL_FEATURES) {
+            ot_map.add_feature(tag, flags, 1);
+        }
+    } else {
+        // Keep a fallback mask when vertical kerning is requested.
+        ot_map.add_feature(Tag::from_bytes("vkrn"), F_GLOBAL_HAS_FALLBACK, 0);
+
+        // Only `vert` is applied: it is searched for in the whole feature list,
+        // whatever script or langsys lists it.
+        ot_map.enable_feature(Tag::from_bytes("vert"), F_GLOBAL_SEARCH, 1);
+    }
+
+    if (!user_features.empty()) ot_map.is_simple = false;
+
+    for (const Feature& feature : user_features) {
+        const uint32_t flags = feature.is_global() ? F_GLOBAL : F_NONE;
+        ot_map.add_feature(feature.tag, flags, feature.value);
+    }
+
+    if (shaper->override_features != nullptr) {
+        shaper->override_features(this);
+    }
+}
+
+ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
+    ShapePlan plan;
+    plan.ot_map = ot_map.compile();
+
+    plan.frac_mask = plan.ot_map.get_1_mask(Tag::from_bytes("frac"));
+    plan.numr_mask = plan.ot_map.get_1_mask(Tag::from_bytes("numr"));
+    plan.dnom_mask = plan.ot_map.get_1_mask(Tag::from_bytes("dnom"));
+    plan.has_frac = plan.frac_mask != 0 || (plan.numr_mask != 0 && plan.dnom_mask != 0);
+
+    plan.rtlm_mask = plan.ot_map.get_1_mask(Tag::from_bytes("rtlm"));
+    plan.has_vert = plan.ot_map.get_1_mask(Tag::from_bytes("vert")) != 0;
+
+    const bool horizontal = is_horizontal(direction);
+    const Tag kern_tag = horizontal ? Tag::from_bytes("kern") : Tag::from_bytes("vkrn");
+    plan.kern_mask = plan.ot_map.get_mask(kern_tag).first;
+    plan.requested_kerning = plan.kern_mask != 0;
+
+    const auto has_gpos_kern =
+        plan.ot_map.get_feature_index(ot::LayoutTableKind::Gpos, kern_tag).has_value();
+    const bool disable_gpos =
+        shaper->gpos_tag.has_value() &&
+        !(plan.ot_map.chosen_script(ot::LayoutTableKind::Gpos).has_value() &&
+          plan.ot_map.chosen_script(ot::LayoutTableKind::Gpos)->value == shaper->gpos_tag->value);
+
+    // Who provides glyph classes: GDEF or Unicode.
+    const bool has_glyph_classes =
+        layout.ot != nullptr && layout.ot->has_glyph_classes();
+    plan.fallback_glyph_classes = !has_glyph_classes;
+
+    // Who substitutes: GSUB, or the fallback. There is no morx.
+    const bool apply_morx = this->apply_morx;
+
+    // Who positions. There is no kerx or kern; those flags stay false.
+    const bool has_gsub = !apply_morx && layout.ot != nullptr && layout.ot->gsub() != nullptr;
+    const bool has_gpos = !disable_gpos && layout.ot != nullptr && layout.ot->gpos() != nullptr;
+    bool apply_gpos = has_gpos;
+
+    (void)has_gsub;
+    (void)has_gpos_kern;
+
+    plan.apply_gpos = apply_gpos;
+    plan.apply_fallback_kern = !apply_gpos;
+    plan.apply_kern = false;
+    plan.apply_kerx = false;
+    plan.apply_morx = apply_morx;
+    plan.apply_trak = false;
+
+    // Port of `zero_marks`: with no kerx or kern, only the script's preference
+    // and the GPOS decision matter.
+    plan.zero_marks = script_zero_marks && apply_gpos;
+    plan.has_gpos_mark = apply_gpos && plan.ot_map.get_1_mask(Tag::from_bytes("mark")) != 0;
+
+    bool adjust_mark_positioning_when_zeroing = !apply_gpos;
+    plan.fallback_mark_positioning =
+        adjust_mark_positioning_when_zeroing && script_fallback_position;
+
+    if (apply_morx) adjust_mark_positioning_when_zeroing = false;
+    plan.adjust_mark_positioning_when_zeroing = adjust_mark_positioning_when_zeroing;
+
+    plan.direction = direction;
+    plan.script = script;
+    plan.language = language;
+    plan.shaper = shaper;
+    plan.user_features = features;
+    return plan;
+}
+
+} // namespace harfrust

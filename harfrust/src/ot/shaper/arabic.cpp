@@ -16,6 +16,8 @@
 #include "arabic_table.hpp"
 #include "buffer_glyph.hpp"
 #include "ot/shaper/mod.hpp"
+#include "planner.hpp"
+#include "tag.hpp"
 #include "shaper_font.hpp"
 #include "unicode/mod.hpp"
 
@@ -298,5 +300,84 @@ void reorder_modifier_combining_marks(Buffer& buffer, size_t start, size_t end) 
 void reorder_marks_arabic(Buffer& buffer, size_t start, size_t end) {
     reorder_modifier_combining_marks(buffer, start, end);
 }
+
+/// Port of `ARABIC_FEATURES`.
+constexpr std::array<harfrust::Tag, 7> ARABIC_FEATURES = {
+    harfrust::Tag::from_bytes("isol"), harfrust::Tag::from_bytes("fina"), harfrust::Tag::from_bytes("fin2"),
+    harfrust::Tag::from_bytes("fin3"), harfrust::Tag::from_bytes("medi"), harfrust::Tag::from_bytes("med2"),
+    harfrust::Tag::from_bytes("init"),
+};
+
+/// Port of `feature_is_syriac`.
+constexpr bool feature_is_syriac(harfrust::Tag tag) {
+    return tag.value == harfrust::Tag::from_bytes("fin2").value ||
+           tag.value == harfrust::Tag::from_bytes("fin3").value ||
+           tag.value == harfrust::Tag::from_bytes("med2").value;
+}
+
+/// Port of `arabic.rs`'s `collect_features`, for Arabic.
+///
+/// The Syriac branch of the same function is not ported: no corpus font is
+/// Syriac, and it needs the Syriac fallback shaper. A Syriac run therefore gets
+/// this feature set, which differs only in that the joining features are marked
+/// as having no Arabic fallback.
+void collect_features_arabic(void* planner_ptr) {
+    ShapePlanner& planner = *static_cast<ShapePlanner*>(planner_ptr);
+    using namespace feature_flags;
+
+    planner.ot_map
+        .enable_feature(harfrust::Tag::from_bytes("ccmp"), F_MANUAL_ZWJ, 1);
+    planner.ot_map
+        .enable_feature(harfrust::Tag::from_bytes("locl"), F_MANUAL_ZWJ, 1);
+
+    planner.ot_map.add_gsub_pause(nullptr);
+
+    for (const Tag feature : ARABIC_FEATURES) {
+        const bool has_fallback = planner.script.has_value() &&
+                                  *planner.script == Script::ARABIC &&
+                                  !feature_is_syriac(feature);
+        const uint32_t flags = has_fallback ? F_HAS_FALLBACK : F_NONE;
+        planner.ot_map.add_feature(feature, F_MANUAL_ZWJ | flags, 1);
+        planner.ot_map.add_gsub_pause(nullptr);
+    }
+
+    // Unicode says a ZWNJ means "don't ligate"; in Arabic a ZWJ should too, so
+    // the ligating features run as MANUAL_ZWJ.
+    planner.ot_map
+        .enable_feature(harfrust::Tag::from_bytes("rlig"), F_MANUAL_ZWJ | F_HAS_FALLBACK, 1);
+
+    planner.ot_map
+        .enable_feature(harfrust::Tag::from_bytes("calt"), F_MANUAL_ZWJ, 1);
+    if (!planner.ot_map.has_feature(harfrust::Tag::from_bytes("rclt"))) {
+        planner.ot_map.add_gsub_pause(nullptr);
+    }
+
+    planner.ot_map
+        .enable_feature(harfrust::Tag::from_bytes("liga"), F_MANUAL_ZWJ, 1);
+    planner.ot_map
+        .enable_feature(harfrust::Tag::from_bytes("clig"), F_MANUAL_ZWJ, 1);
+    planner.ot_map
+        .enable_feature(harfrust::Tag::from_bytes("mset"), F_MANUAL_ZWJ, 1);
+}
+
+/// Port of `ARABIC_SHAPER`.
+///
+/// The Arabic shaper's `preprocess_text` (joining), `setup_masks` (the four
+/// joining features per glyph), `create_data` (the Syriac fallback plan) and
+/// the `stch` postprocess belong to the shaping pass, which is not ported yet;
+/// they stay absent so `shape()` cannot call a hook that does nothing. The
+/// feature set, which is what a plan needs, is complete.
+const OtShaper ARABIC_SHAPER{
+    .collect_features = collect_features_arabic,
+    .override_features = nullptr,
+    .preprocess_text = nullptr,
+    .postprocess_glyphs = nullptr,
+    .normalization_preference = NormalizationMode::Auto,
+    .setup_masks = nullptr,
+    .gpos_tag = std::nullopt,
+    .reorder_marks = nullptr,
+    .zero_width_marks = ZeroWidthMarks::ByGdefLate,
+    .fallback_position = true,
+};
 
 } // namespace harfrust::ot

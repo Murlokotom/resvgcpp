@@ -12,7 +12,7 @@ namespace {
 /// with `tag`, or nothing. The vector is sorted whenever a plan asks, so a
 /// linear fallback is not needed.
 std::optional<size_t> find_feature(const std::vector<FeatureMap>& features,
-                                  read_fonts::types::Tag tag) {
+                                  harfrust::Tag tag) {
     size_t lo = 0;
     size_t hi = features.size();
     while (lo < hi) {
@@ -31,36 +31,36 @@ std::optional<size_t> find_feature(const std::vector<FeatureMap>& features,
 
 } // namespace
 
-std::pair<Mask, uint32_t> OtMap::get_mask(read_fonts::types::Tag tag) const {
+std::pair<Mask, uint32_t> OtMap::get_mask(harfrust::Tag tag) const {
     const auto idx = find_feature(features_, tag);
     if (!idx.has_value()) return {0, 0};
     return {features_[*idx].mask, features_[*idx].shift};
 }
 
-Mask OtMap::get_1_mask(read_fonts::types::Tag tag) const {
+Mask OtMap::get_1_mask(harfrust::Tag tag) const {
     const auto idx = find_feature(features_, tag);
     return idx.has_value() ? features_[*idx].one_mask : 0;
 }
 
-bool OtMap::is_global(read_fonts::types::Tag tag) const {
+bool OtMap::is_global(harfrust::Tag tag) const {
     const auto idx = find_feature(features_, tag);
     return idx.has_value() && features_[*idx].is_global;
 }
 
-bool OtMap::needs_fallback(read_fonts::types::Tag tag) const {
+bool OtMap::needs_fallback(harfrust::Tag tag) const {
     const auto idx = find_feature(features_, tag);
     return idx.has_value() && features_[*idx].needs_fallback;
 }
 
 std::optional<uint16_t> OtMap::get_feature_index(LayoutTableKind kind,
-                                                 read_fonts::types::Tag tag) const {
+                                                 harfrust::Tag tag) const {
     const auto idx = find_feature(features_, tag);
     if (!idx.has_value()) return std::nullopt;
     return features_[*idx].index[index_of(kind)];
 }
 
 std::optional<size_t> OtMap::get_feature_stage(LayoutTableKind kind,
-                                               read_fonts::types::Tag tag) const {
+                                               harfrust::Tag tag) const {
     const auto idx = find_feature(features_, tag);
     if (!idx.has_value()) return std::nullopt;
     return features_[*idx].stage[index_of(kind)];

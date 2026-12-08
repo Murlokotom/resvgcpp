@@ -51,23 +51,16 @@ const OtShaper& categorize(Script script, Direction direction,
         if ((gsub_script != std::optional<Tag>(default_script()) ||
              script == Script::ARABIC) &&
             is_horizontal(direction)) {
-            // The Arabic shaper is not ported yet; the default shaper shapes the
-            // same text without joining, which is what upstream does for a font
-            // that has no Arabic features either.
-            return DEFAULT_SHAPER;
+            return ARABIC_SHAPER;
         }
         return DEFAULT_SHAPER;
     }
 
     if (script == Script::THAI || script == Script::LAO) {
-        // Thai shaper not ported yet.
-        return DEFAULT_SHAPER;
+        return THAI_SHAPER;
     }
 
-    if (script == Script::HANGUL) {
-        // Hangul shaper not ported yet.
-        return DEFAULT_SHAPER;
-    }
+    if (script == Script::HANGUL) return HANGUL_SHAPER;
 
     if (script == Script::HEBREW) return HEBREW_SHAPER;
 
