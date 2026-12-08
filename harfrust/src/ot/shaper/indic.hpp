@@ -19,6 +19,11 @@
 #include <optional>
 
 #include "script.hpp"
+#include "tag.hpp"
+
+namespace harfrust {
+struct GlyphInfo;
+} // namespace harfrust
 
 namespace harfrust::ot {
 
@@ -172,6 +177,13 @@ struct IndicFeature {
     uint32_t flags;
 };
 
+/// The `Tag` for an `IndicFeature::tag`, which is a NUL-terminated four-char
+/// string rather than the array reference `Tag::from_bytes` takes.
+[[nodiscard]] inline Tag indic_feature_tag(const char* bytes) {
+    return Tag((uint32_t(uint8_t(bytes[0])) << 24) | (uint32_t(uint8_t(bytes[1])) << 16) |
+               (uint32_t(uint8_t(bytes[2])) << 8) | uint32_t(uint8_t(bytes[3])));
+}
+
 inline constexpr std::array<IndicFeature, 17> INDIC_FEATURES = {{
     // Applied one at a time after initial reordering, constrained to the
     // syllable.
@@ -217,11 +229,12 @@ inline constexpr size_t PSTS = 15;
 inline constexpr size_t HALN = 16;
 } // namespace indic_feature
 
-struct GlyphInfo;
-
 /// Port of `set_indic_properties`: fill a glyph's category and position from
 /// the generated table. Declared here, defined in `indic.cpp`, because it needs
 /// the buffer's glyph type.
-void set_indic_properties(GlyphInfo& info);
+///
+/// C++ deviation: `GlyphInfo` lives in `harfrust`, not `harfrust::ot`, so the
+/// declaration names it fully rather than forward-declaring a second type.
+void set_indic_properties(harfrust::GlyphInfo& info);
 
 } // namespace harfrust::ot

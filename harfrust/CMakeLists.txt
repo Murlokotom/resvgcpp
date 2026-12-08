@@ -66,12 +66,14 @@ set(_harfrust_ported_sources
   src/ot/lookup/gsub.cpp
   src/ot/lookup/gpos.cpp
   src/ot/lookup/context.cpp
+  src/ot/lookup/would_apply.cpp
   src/ot/gsub/mod.cpp
   src/ot/shaper/mod.cpp
   src/ot/shaper/hebrew.cpp
   src/ot/shaper/hangul.cpp
   src/ot/shaper/thai.cpp
   src/ot/shaper/indic_machine.cpp
+  src/ot/shaper/indic.cpp
   src/ot/shaper/arabic.cpp
   src/shaper_font.cpp
   src/normalize.cpp
