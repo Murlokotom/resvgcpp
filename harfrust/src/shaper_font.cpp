@@ -74,6 +74,11 @@ int32_t ShaperFont::glyph_v_advance(uint32_t glyph) const {
     return saturating_neg_i32(scale_.clamp_y_advance(advance.to_i32()));
 }
 
+int32_t ShaperFont::glyph_v_origin_y(uint32_t glyph) const {
+    if (!glyph_metrics_.has_value()) return 0;
+    return glyph_metrics_->v_origin_y_exact(read_fonts::types::GlyphId{glyph}).to_i32();
+}
+
 std::optional<GlyphExtents> ShaperFont::glyph_extents(uint32_t glyph) const {
     if (!glyph_metrics_.has_value()) return std::nullopt;
     const auto exact = glyph_metrics_->extents_exact(read_fonts::types::GlyphId{glyph});

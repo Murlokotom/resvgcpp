@@ -185,9 +185,15 @@ ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
     plan.apply_morx = apply_morx;
     plan.apply_trak = false;
 
-    // Port of `zero_marks`: with no kerx or kern, only the script's preference
-    // and the GPOS decision matter.
-    plan.zero_marks = script_zero_marks && apply_gpos;
+    // Port of `zero_marks`:
+    //   script_zero_marks && (!apply_kerx || apply_gpos)
+    //                      && (!apply_kern || !has_machine_kerning)
+    // With no AAT there is no kerx and no kern, so both parenthesised terms are
+    // true and the flag is the script's preference alone. Making it depend on
+    // `apply_gpos` instead skipped mark zeroing in every font without GPOS, and
+    // those fonts are exactly the ones the fallback positioner then moves by
+    // hand — so the mark kept its advance *and* got the offset.
+    plan.zero_marks = script_zero_marks;
     plan.has_gpos_mark = apply_gpos && plan.ot_map.get_1_mask(Tag::from_bytes("mark")) != 0;
 
     bool adjust_mark_positioning_when_zeroing = !apply_gpos;

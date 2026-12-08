@@ -155,8 +155,13 @@ struct OtShapeContext {
                 GlyphPosition& pos = positions[i];
                 const uint32_t glyph = infos[i].glyph_id;
                 pos.y_advance = font.glyph_v_advance(glyph);
-                pos.x_offset = saturating_sub_i32(pos.x_offset, font.glyph_h_advance(glyph) / 2);
-                pos.y_offset = pos.y_offset;
+                // Port of `let (x, y) = self.font.glyph_v_origin(glyph)` and the
+                // two subtractions: the horizontal origin is half the advance,
+                // the vertical origin comes from the font.
+                const int32_t x = font.glyph_h_advance(glyph) / 2;
+                const int32_t y = font.glyph_v_origin_y(glyph);
+                pos.x_offset = saturating_sub_i32(pos.x_offset, x);
+                pos.y_offset = saturating_sub_i32(pos.y_offset, y);
             }
         }
 

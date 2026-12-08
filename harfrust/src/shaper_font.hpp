@@ -78,6 +78,13 @@ public:
     /// Port of `glyph_extents`, in font units with `height` pointing down.
     [[nodiscard]] virtual std::optional<GlyphExtents> glyph_extents(uint32_t glyph) const;
 
+    /// Port of `glyph_v_origin`'s y half: where the glyph's vertical origin sits
+    /// above the baseline, in font units.
+    ///
+    /// The port has no `VORG` reader, so this is the `glyf` phantom-point path
+    /// (with the extents-based fallback), which is what every corpus font uses.
+    [[nodiscard]] virtual int32_t glyph_v_origin_y(uint32_t glyph) const;
+
     /// Port of `units_per_em`.
     [[nodiscard]] virtual uint16_t units_per_em() const { return units_per_em_; }
 
