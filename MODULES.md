@@ -150,11 +150,13 @@ Source: crate `harfrust` 0.16.1.
 * `PORTED` (**in progress**). The in-tree C++ port of `harfrust`, same
   `harfrust::` API, no external shaping library. Done so far: tags, scripts,
   directions, features, languages, the Unicode property layer, the Buffer
-  (including its in-place output mode), `SetDigest`, the GSUB/GPOS layout
-  headers, Coverage/ClassDef and `OtData` (GDEF glyph classes and mark sets).
-  Not done: the lookup application core and the shapers, so configuring with
-  `PORTED` stops with an explicit error instead of building a library that
-  cannot shape text.
+  (including its in-place output mode), `SetDigest`, `Scale`, the GSUB/GPOS
+  layout headers, Coverage/ClassDef, `OtData` (GDEF glyph classes and mark sets)
+  and the matcher core of `ot/apply` (`Matcher`, `SkippingIterator`,
+  `match_input`/`match_backtrack`/`match_lookahead`, `check_glyph_property`).
+  Not done: `apply_lookup`/`ligate_input`, the pass loops, `CachedLookup` and
+  the concrete lookup types, so configuring with `PORTED` stops with an explicit
+  error instead of building a library that cannot shape text.
 
 **Two CMake targets** because both backends define the same `harfrust::`
 symbols (that is the point of a drop-in backend) and cannot share a library:

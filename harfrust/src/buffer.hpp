@@ -221,6 +221,11 @@ public:
     [[nodiscard]] std::optional<GlyphInfo> prev() const;
     /// Port of `cur(i)`: the glyph at `idx_ + i`.
     [[nodiscard]] const GlyphInfo* cur(size_t i) const;
+    /// Port of `cur_mut(i)`.
+    [[nodiscard]] GlyphInfo* cur_mut(size_t i) {
+        const size_t at = idx_ + i;
+        return at < info_.size() ? &info_[at] : nullptr;
+    }
     /// Port of `backtrack_len` / `lookahead_len`.
     [[nodiscard]] size_t backtrack_len() const;
     [[nodiscard]] size_t lookahead_len() const;
@@ -230,6 +235,10 @@ public:
     /// Port of `spend_ops` / `charge_ops`.
     void spend_ops(size_t count);
     bool charge_ops(size_t count);
+    /// Port of the `max_ops` field reads/writes that `ot/apply` does directly.
+    [[nodiscard]] int32_t max_ops() const { return max_ops_; }
+    void set_max_ops(int32_t v) { max_ops_ = v; }
+    void set_successful(bool v) { successful_ = v; }
     /// Port of `enter` / `leave`.
     void enter();
     void leave();
