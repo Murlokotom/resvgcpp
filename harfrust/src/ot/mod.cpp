@@ -149,3 +149,16 @@ std::vector<LanguageFeature> language_features(const LayoutTable& table, uint16_
 }
 
 } // namespace harfrust::ot
+
+namespace harfrust::ot {
+
+std::optional<uint16_t> language_feature_index(const LayoutTable& table, uint16_t script_index,
+                                               std::optional<uint16_t> lang_index,
+                                               read_fonts::types::Tag tag) {
+    for (const LanguageFeature& feature : language_features(table, script_index, lang_index)) {
+        if (feature.tag.value == tag.value) return feature.index;
+    }
+    return std::nullopt;
+}
+
+} // namespace harfrust::ot

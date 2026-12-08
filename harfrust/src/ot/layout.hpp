@@ -55,8 +55,15 @@ struct LangSys {
     std::vector<uint16_t> feature_indices;
 };
 
-/// Port of `layout::Script`.
-struct Script {
+/// Port of read-fonts' `layout::Script`: a script's default LangSys and its
+/// language systems.
+///
+/// C++ deviation: upstream this lives in the `read_fonts::tables::layout`
+/// module, but the port keeps the layout types in `harfrust::ot` (they are the
+/// only users). That puts it in the same scope as `harfrust::Script`, the ISO
+/// 15924 tag, and one identifier cannot be both — so the table type takes a
+/// `Table` suffix. Every use is local to the layout/map code.
+struct ScriptTable {
     /// Offset to the default LangSys, 0 when absent.
     uint16_t default_lang_sys_offset = 0;
     std::vector<LangSysRecord> lang_sys_records;
@@ -110,7 +117,7 @@ public:
     [[nodiscard]] std::optional<size_t> find_script_index(read_fonts::types::Tag tag) const;
 
     /// Port of the `Script` read at `record`.
-    [[nodiscard]] std::optional<Script> read_script(size_t index) const;
+    [[nodiscard]] std::optional<ScriptTable> read_script(size_t index) const;
 
     /// Port of `Script::default_lang_sys` / `lang_sys_records` lookup.
     ///

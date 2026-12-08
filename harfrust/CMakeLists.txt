@@ -49,6 +49,7 @@ endif()
 # port; `lib.cpp` (the HarfBuzz shim) is deliberately not part of it.
 set(_harfrust_ported_sources
   src/script.cpp
+  src/tag.cpp
   src/feature.cpp
   src/buffer.cpp
   src/unicode/mod.cpp
@@ -56,6 +57,7 @@ set(_harfrust_ported_sources
   src/ot/layout.cpp
   src/ot/mod.cpp
   src/ot/map.cpp
+  src/ot/map_builder.cpp
   src/ot/data.cpp
   src/ot/apply.cpp
   src/ot/apply_context.cpp

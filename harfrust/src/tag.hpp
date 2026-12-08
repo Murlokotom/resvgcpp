@@ -11,8 +11,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace harfrust {
+
+struct Script;
+class Language;
 
 /// Port of `harfrust::Tag`.
 ///
@@ -69,5 +74,22 @@ inline Tag tag_from_bytes_lossy(std::string_view bytes) {
     return Tag((uint32_t(uint8_t(array[0])) << 24) | (uint32_t(uint8_t(array[1])) << 16) |
                (uint32_t(uint8_t(array[2])) << 8) | uint32_t(uint8_t(array[3])));
 }
+
+/// Port of `TagExt::to_uppercase`.
+[[nodiscard]] Tag to_uppercase(Tag tag);
+
+/// Port of `new_tag_from_script`: the script's modern four-letter tag, where it
+/// has one.
+[[nodiscard]] std::optional<Tag> new_tag_from_script(Script script);
+/// Port of `old_tag_from_script`: the script's original four-letter tag.
+[[nodiscard]] Tag old_tag_from_script(Script script);
+
+/// Port of `Script::tags_for_language`.
+///
+/// `script_out` is the OpenType script tags to try, most preferred first;
+/// `language_out` the language-system tags. Rust stores three of each inline,
+/// which is the same bound the port keeps in the helper that fills them.
+[[nodiscard]] std::pair<std::vector<Tag>, std::vector<Tag>> tags_for_language(
+    std::optional<Script> script, const Language* language);
 
 } // namespace harfrust

@@ -9,11 +9,17 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
+#include "fixed.hpp"
+#include "ot/layout.hpp"
+#include "ot/mod.hpp"
 #include "types.hpp"
 
 namespace harfrust::ot {
@@ -56,9 +62,9 @@ inline constexpr uint32_t F_PER_SYLLABLE = 0x0040;
 struct FeatureMap {
     read_fonts::types::Tag tag;
     /// The feature index in GSUB and GPOS, when the feature is there.
-    std::optional<uint16_t> index[2];
+    std::array<std::optional<uint16_t>, 2> index{};
     /// The stage each table applies it in.
-    size_t stage[2] = {0, 0};
+    std::array<size_t, 2> stage{0, 0};
     /// The shift of this feature's mask bits.
     uint32_t shift = 0;
     /// The bits this feature sets.
@@ -108,6 +114,87 @@ struct StageMap {
     size_t last_lookup = 0;
     /// The pause function, which the shaper supplies; `nullptr` means none.
     void* pause_func = nullptr;
+};
+
+/// Port of `OtMap`'s public surface: what a compiled plan asks of the map.
+///
+/// The builder and the collector fill it; shaping only ever reads it.
+class OtMap {
+public:
+    /// Port of `get_global_mask`.
+    [[nodiscard]] Mask get_global_mask() const { return global_mask_; }
+
+    /// Port of `found_script`: whether the table matched a script tag that was
+    /// asked for, rather than falling back to `DFLT`.
+    [[nodiscard]] bool found_script(LayoutTableKind kind) const {
+        return found_script_[index_of(kind)];
+    }
+
+    /// Port of `chosen_script`: the script tag the table actually selected.
+    [[nodiscard]] std::optional<read_fonts::types::Tag> chosen_script(LayoutTableKind kind) const {
+        return chosen_script_[index_of(kind)];
+    }
+
+    /// Port of `get_mask`: the mask and shift of a feature, `(0, 0)` when the
+    /// map has no such feature.
+    [[nodiscard]] std::pair<Mask, uint32_t> get_mask(read_fonts::types::Tag tag) const;
+
+    /// Port of `get_1_mask`.
+    [[nodiscard]] Mask get_1_mask(read_fonts::types::Tag tag) const;
+
+    /// Port of `is_global`.
+    [[nodiscard]] bool is_global(read_fonts::types::Tag tag) const;
+
+    /// Port of `needs_fallback`.
+    [[nodiscard]] bool needs_fallback(read_fonts::types::Tag tag) const;
+
+    /// Port of `get_feature_index`: the feature's index in one table.
+    [[nodiscard]] std::optional<uint16_t> get_feature_index(LayoutTableKind kind,
+                                                            read_fonts::types::Tag tag) const;
+
+    /// Port of `get_feature_stage`.
+    [[nodiscard]] std::optional<size_t> get_feature_stage(LayoutTableKind kind,
+                                                          read_fonts::types::Tag tag) const;
+
+    /// Port of `stages`.
+    [[nodiscard]] const std::vector<StageMap>& stages(LayoutTableKind kind) const {
+        return stages_[index_of(kind)];
+    }
+
+    /// Port of `lookup`.
+    [[nodiscard]] const LookupMap& lookup(LayoutTableKind kind, size_t index) const {
+        return lookups_[index_of(kind)][index];
+    }
+
+    /// Port of `stage_lookup_range`.
+    [[nodiscard]] std::pair<size_t, size_t> stage_lookup_range(LayoutTableKind kind,
+                                                               size_t stage) const;
+
+    /// Port of `feature_variations`.
+    [[nodiscard]] const std::array<std::optional<uint32_t>, 2>& feature_variations() const {
+        return feature_variations_;
+    }
+
+    /// Port of `lookup_coords`. The port has no variable fonts, so the lookup
+    /// variations are never resolved and this is always empty.
+    [[nodiscard]] std::optional<std::span<const font_types::F2Dot14>> lookup_coords()
+        const {
+        return std::nullopt;
+    }
+
+    /// The features the map keeps, sorted by tag. Only the builder reads it.
+    [[nodiscard]] const std::vector<FeatureMap>& features() const { return features_; }
+
+private:
+    friend class OtMapBuilder;
+
+    std::array<bool, 2> found_script_{};
+    std::array<std::optional<read_fonts::types::Tag>, 2> chosen_script_{};
+    Mask global_mask_ = GLOBAL_BIT_MASK;
+    std::vector<FeatureMap> features_;
+    std::array<std::vector<LookupMap>, 2> lookups_{};
+    std::array<std::vector<StageMap>, 2> stages_{};
+    std::array<std::optional<uint32_t>, 2> feature_variations_{};
 };
 
 /// Port of `LookupCollector`.

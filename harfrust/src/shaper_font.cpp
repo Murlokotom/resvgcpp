@@ -35,6 +35,17 @@ ShaperFont::ShaperFont(std::span<const uint8_t> data, uint32_t index) : data_(da
     // reads the same tables the constructor already touches, so the port builds
     // it eagerly and the accessors stay `const`.
     glyph_metrics_.emplace(read_fonts::model::GlyphMetrics::new_(*file));
+
+    // Port of `ShaperFont::ot`: the GSUB/GPOS/GDEF view. A missing table is an
+    // empty slice, which `OtData::new_` treats as absent.
+    static const read_fonts::FontData no_table{};
+    const auto table_data = [&](read_fonts::types::Tag tag) {
+        const auto bytes = file->table_data(tag);
+        return bytes ? *bytes : no_table;
+    };
+    ot_.emplace(ot::OtData::new_(table_data(read_fonts::types::Tag::new_tag("GSUB")),
+                                 table_data(read_fonts::types::Tag::new_tag("GPOS")),
+                                 table_data(read_fonts::types::Tag::new_tag("GDEF"))));
 }
 
 std::optional<uint32_t> ShaperFont::nominal_glyph(uint32_t codepoint) const {

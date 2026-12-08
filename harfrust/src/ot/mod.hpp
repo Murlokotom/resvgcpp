@@ -72,6 +72,22 @@ struct LanguageFeature {
     read_fonts::types::Tag tag;
 };
 
+/// Port of `LayoutTable::find_language_feature`: the index of the first feature
+/// in the chosen LangSys with `tag`.
+///
+/// Rust searches the LangSys's feature list and compares tags; the port walks
+/// the same list in the same order, so the first match is the same one.
+[[nodiscard]] std::optional<uint16_t> language_feature_index(
+    const LayoutTable& table, uint16_t script_index, std::optional<uint16_t> lang_index,
+    read_fonts::types::Tag tag);
+
+/// Port of `LayoutTable::feature_index` for the `F_GLOBAL_SEARCH` path, which
+/// is the same function; the alias names the call site.
+[[nodiscard]] inline std::optional<uint16_t> feature_index_global(
+    const LayoutTable& table, read_fonts::types::Tag tag) {
+    return feature_index(table, tag);
+}
+
 /// Port of `LayoutTable::language_features`: the features listed by the chosen
 /// LangSys, in the order the table lists them.
 [[nodiscard]] std::vector<LanguageFeature> language_features(const LayoutTable& table,

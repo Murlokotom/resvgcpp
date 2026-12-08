@@ -15,6 +15,7 @@
 
 #include "font_data.hpp"
 #include "model/glyph_metrics.hpp"
+#include "ot/data.hpp"
 #include "scale.hpp"
 #include "tables/cmap.hpp"
 #include "tables/head.hpp"
@@ -24,6 +25,17 @@
 #include "types.hpp"
 
 namespace harfrust {
+
+/// Port of `LayoutData`: the layout tables and the size of the em.
+///
+/// Rust also carries `AatData` and `apply_trak`; the port has neither an AAT
+/// parser nor a `trak` table reader, and no corpus font has either, so the two
+/// are absent rather than stubbed. Every place upstream reads them is a branch
+/// that cannot be taken without them.
+struct LayoutData {
+    const ot::OtData* ot = nullptr;
+    uint16_t units_per_em = 1000;
+};
 
 /// Port of `ShaperFont`, restricted to the queries the shapers make.
 class ShaperFont {
@@ -64,6 +76,13 @@ public:
     /// Port of `units_per_em`.
     [[nodiscard]] virtual uint16_t units_per_em() const { return units_per_em_; }
 
+    /// Port of `layout`: the tables and the em size, borrowed.
+    ///
+    /// The returned view points at this font, so it must not outlive it.
+    [[nodiscard]] LayoutData layout() const {
+        return LayoutData{ot_.has_value() ? &*ot_ : nullptr, units_per_em_};
+    }
+
 private:
     std::span<const uint8_t> data_;
     read_fonts::tables::cmap::CmapSubtable cmap_;
@@ -74,6 +93,8 @@ private:
     /// Port of `ShaperFont::scale`: `Scale::default()`, which is identity
     /// (`harfrust` shapes in font units).
     Scale scale_;
+    /// Port of `ShaperFont::ot`: the font's layout tables.
+    std::optional<ot::OtData> ot_;
     uint16_t units_per_em_ = 1000;
 };
 

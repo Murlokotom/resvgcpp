@@ -130,7 +130,7 @@ std::optional<size_t> LayoutTable::find_script_index(read_fonts::types::Tag tag)
     return std::nullopt;
 }
 
-std::optional<Script> LayoutTable::read_script(size_t index) const {
+std::optional<ScriptTable> LayoutTable::read_script(size_t index) const {
     if (index >= scripts_.size()) return std::nullopt;
     const size_t at = script_list_at_ + scripts_[index].offset;
 
@@ -139,7 +139,7 @@ std::optional<Script> LayoutTable::read_script(size_t index) const {
     const auto count = u16_at(data_, at + 2);
     if (!default_off || !count) return std::nullopt;
 
-    Script script;
+    ScriptTable script;
     script.default_lang_sys_offset = *default_off;
     script.lang_sys_records.reserve(*count);
     for (uint16_t i = 0; i < *count; ++i) {
