@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "budget.hpp"
+#include <cstdio>
+#include <cstdlib>
+
 #include "ot/passes.hpp"
 #include "plan.hpp"
 #include "shaper_font.hpp"

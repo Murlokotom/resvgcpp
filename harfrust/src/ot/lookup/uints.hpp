@@ -86,8 +86,17 @@ public:
     /// (2 and 3 bytes); indices are at most 24 bits, so no product overflows.
     [[nodiscard]] std::optional<uint32_t> get(size_t index) const {
         if (index >= len_) return std::nullopt;
-        if (width_ == 3) return read_be<3>(bytes_, index * 3);
-        return read_be<2>(bytes_, index * 2);
+        // The layout tables use 2- and 3-byte offsets, but a GSUB/GPOS
+        // extension subtable states a 4-byte offset and the port reads it
+        // through this same helper. Falling back to `read_be<2>` for width 4
+        // silently read the high half of the offset (so an extension's inner
+        // table looked like it started at 0 or 1).
+        switch (width_) {
+            case 2: return read_be<2>(bytes_, index * 2);
+            case 3: return read_be<3>(bytes_, index * 3);
+            case 4: return read_be<4>(bytes_, index * 4);
+            default: return std::nullopt;
+        }
     }
 
     /// Port of `Uints::first`.

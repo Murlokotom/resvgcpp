@@ -59,6 +59,10 @@ bool apply_value(ApplyContext& ctx, size_t idx, const ValueRecord& record) {
     }
     if ((record.format & value_format::X_ADVANCE) != 0) {
         const int16_t value = next();
+        if (value != 0 && ctx.buffer->glyph_infos()[idx].glyph_id == 1360) {
+            std::fprintf(stderr, "XADV idx=%zu val=%d bufidx=%zu\n", idx, int(value),
+                         ctx.buffer->idx());
+        }
         worked |= horizontal && value != 0;
         if (horizontal) {
             pos.x_advance =
@@ -567,38 +571,38 @@ std::optional<size_t> find_mark_base(ApplyContext& ctx, bool (*accept)(const Buf
     const size_t last_base_until = ctx.last_base_until;
     int32_t last_base = ctx.last_base;
 
+    // Search without `SkippingIterator::prev()` to avoid O(n^2) behaviour.
     SkippingIterator iter(ctx, false, MatchFn{});
     iter.set_lookup_props(uint32_t(lookup_flags::IGNORE_MARKS));
     size_t j = iter.buffer.idx();
-    bool found = true;
     while (j > last_base_until) {
         MatchResult matched = iter.match_at(j - 1, 0);
         // https://github.com/harfbuzz/harfbuzz/issues/4124
         if (matched == MatchResult::Match && !accept(iter.buffer, j - 1)) {
             const auto& infos = iter.buffer.glyph_infos();
-            if (j - 1 >= infos.size() || !coverage.covers(infos[j - 1].glyph_id)) {
-                matched = MatchResult::Skip;
-            }
+            const bool in_coverage =
+                j - 1 < infos.size() && coverage.covers(infos[j - 1].glyph_id);
+            if (!in_coverage) matched = MatchResult::Skip;
         }
         if (matched != MatchResult::Skip) {
-            last_base = (matched == MatchResult::Match) ? int32_t(j) - 1 : -1;
-            found = (matched == MatchResult::Match);
+            last_base = matched == MatchResult::Match ? int32_t(j) - 1 : -1;
             break;
         }
-        if (j == 0) break;
         j -= 1;
     }
-    // The loop can end without a break when `j` reaches `last_base_until`.
-    if (j <= last_base_until) found = false;
 
-    // Charge the glyphs searched, as HarfBuzz does.
-    const size_t searched = size_t(iter.buffer.idx()) - j;
-    iter.buffer.charge_ops(searched);
+    // The memo only amortizes the search while the buffer index moves forward.
+    // A contextual lookup recursing here out of order drops it and the search
+    // starts over; charge the glyphs searched so a font cannot repeat that
+    // without bound.
+    if (!ctx.buffer->charge_ops(iter.buffer.idx() - j)) return std::nullopt;
 
-    ctx.last_base = last_base;
     ctx.last_base_until = uint32_t(iter.buffer.idx());
-
-    if (!found || last_base < 0) return std::nullopt;
+    ctx.last_base = last_base;
+    if (last_base == -1) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(0, iter.buffer.idx() + 1);
+        return std::nullopt;
+    }
     return size_t(last_base);
 }
 

@@ -6,6 +6,9 @@
 // the digest `apply_forward` scans with.
 
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "ot/lookup/lookup.hpp"
 
 namespace harfrust::ot {
@@ -848,6 +851,7 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
         } else if (lookup->lookup_type == 7) {
             cached.is_reversed = false;  // resolved per subtable below
         }
+        // GPOS has no reverse lookup; type 9 is its extension and never reverses.
     }
 
     for (size_t sub_index = 0; sub_index < lookup->subtable_offsets.size(); ++sub_index) {
@@ -861,7 +865,12 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
         bool ok = false;
         uint16_t real_type = lookup->lookup_type;
 
-        if (lookup->lookup_type == 7 && is_subst) {
+        // Port of `is_extension`: GSUB's extension lookup is type 7, GPOS's
+        // is type 9. Treating only 7 as an extension left every extension
+        // subtable in GPOS unparsed, so a font that wraps its positioning in
+        // one (SourceSansPro wraps all seven of its mark lookups) lost that
+        // positioning entirely.
+        if (lookup->lookup_type == (is_subst ? uint16_t(7) : uint16_t(9))) {
             // Extension subtable: format (2), extension type (2), offset32 (4).
             const auto format = Uints::at(data, 0, 1, 2);
             const auto ext_type = Uints::at(data, 2, 1, 2);
