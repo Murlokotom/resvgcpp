@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "ot/apply.hpp"
+#include "ot/gpos/mod.hpp"
 #include "ot/layout.hpp"
 #include "ot/lookup/coverage.hpp"
 #include "set_digest.hpp"
@@ -194,12 +195,6 @@ struct PairPos2 {
     uint16_t format1 = 0;
     uint16_t format2 = 0;
 };
-
-/// Port of `gpos::attach_type`: what a glyph is attached to.
-namespace attach_type {
-inline constexpr uint8_t MARK = 1;
-inline constexpr uint8_t CURSIVE = 2;
-} // namespace attach_type
 
 /// Port of `AnchorTable` as `resolve_anchor` consumes it: the design-unit
 /// coordinates. Device deltas are resolved only for variable fonts, which this

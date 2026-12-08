@@ -61,6 +61,7 @@ set(_harfrust_ported_sources
   src/ot/apply_context.cpp
   src/ot/passes.cpp
   src/ot/lookup/lookup.cpp
+  src/ot/gpos/mod.cpp
 )
 
 add_library(harfrust-ported STATIC ${_harfrust_ported_sources})

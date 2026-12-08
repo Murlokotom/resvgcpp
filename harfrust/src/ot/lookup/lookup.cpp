@@ -3,6 +3,8 @@
 
 #include "ot/lookup/lookup.hpp"
 
+#include "saturating.hpp"
+
 #include <bit>
 #include <tuple>
 
@@ -12,28 +14,6 @@
 namespace harfrust::ot {
 
 namespace {
-
-/// Port of Rust's `saturating_add` on `i32` (C++ signed overflow is UB).
-int32_t saturating_add(int32_t a, int32_t b) {
-    const int64_t sum = int64_t(a) + int64_t(b);
-    if (sum > INT32_MAX) return INT32_MAX;
-    if (sum < INT32_MIN) return INT32_MIN;
-    return int32_t(sum);
-}
-
-/// Port of Rust's `saturating_sub` on `i32`.
-int32_t saturating_sub(int32_t a, int32_t b) {
-    const int64_t diff = int64_t(a) - int64_t(b);
-    if (diff > INT32_MAX) return INT32_MAX;
-    if (diff < INT32_MIN) return INT32_MIN;
-    return int32_t(diff);
-}
-
-/// Port of Rust's `saturating_neg` on `i32`.
-int32_t saturating_neg(int32_t a) {
-    if (a == INT32_MIN) return INT32_MAX;
-    return -a;
-}
 
 /// Reads a GSUB SingleSubst subtable at `at` in `data`.
 ///
@@ -383,7 +363,7 @@ bool apply_value(ApplyContext& ctx, size_t idx, const ValueRecord& record) {
         if (!horizontal) return false;
         const int32_t x_advance = ctx.scale.scale_x(int32_t(value));
         GlyphPosition& pos = ctx.buffer->glyph_positions_mut()[idx];
-        pos.x_advance = saturating_add(pos.x_advance, x_advance);
+        pos.x_advance = saturating_add_i32(pos.x_advance, x_advance);
         return value != 0;
     }
 
@@ -406,19 +386,19 @@ bool apply_value(ApplyContext& ctx, size_t idx, const ValueRecord& record) {
     if ((record.format & value_format::X_PLACEMENT) != 0) {
         const int16_t value = next();
         worked |= value != 0;
-        pos.x_offset = saturating_add(pos.x_offset, ctx.scale.scale_x(int32_t(value)));
+        pos.x_offset = saturating_add_i32(pos.x_offset, ctx.scale.scale_x(int32_t(value)));
     }
     if ((record.format & value_format::Y_PLACEMENT) != 0) {
         const int16_t value = next();
         worked |= value != 0;
-        pos.y_offset = saturating_add(pos.y_offset, ctx.scale.scale_y(int32_t(value)));
+        pos.y_offset = saturating_add_i32(pos.y_offset, ctx.scale.scale_y(int32_t(value)));
     }
     if ((record.format & value_format::X_ADVANCE) != 0) {
         const int16_t value = next();
         worked |= horizontal && value != 0;
         if (horizontal) {
             pos.x_advance =
-                saturating_add(pos.x_advance, ctx.scale.scale_x(int32_t(value)));
+                saturating_add_i32(pos.x_advance, ctx.scale.scale_x(int32_t(value)));
         }
     }
     if ((record.format & value_format::Y_ADVANCE) != 0) {
@@ -426,7 +406,7 @@ bool apply_value(ApplyContext& ctx, size_t idx, const ValueRecord& record) {
         worked |= !horizontal && value != 0;
         if (!horizontal) {
             pos.y_advance =
-                saturating_sub(pos.y_advance, ctx.scale.scale_y(int32_t(value)));
+                saturating_sub_i32(pos.y_advance, ctx.scale.scale_y(int32_t(value)));
         }
     }
     // Device/variation fields follow. No variation store exists for the fonts
@@ -699,7 +679,7 @@ void reverse_cursive_minor_offset(Buffer& buffer, size_t start, Direction direct
     for (auto it = links.rbegin(); it != links.rend(); ++it) {
         const int32_t offset = is_horizontal(direction) ? pos[it->i].y_offset
                                                         : pos[it->i].x_offset;
-        const int32_t negated = saturating_neg(offset);
+        const int32_t negated = saturating_neg_i32(offset);
         if (is_horizontal(direction)) {
             pos[it->j].y_offset = negated;
         } else {
@@ -1254,41 +1234,41 @@ bool CachedSubtable::apply_cursive_pos(ApplyContext& ctx, uint32_t index) const 
     GlyphPosition this_pos = pos[j];
     switch (direction) {
         case Direction::LeftToRight:
-            prev_pos.x_advance = saturating_add(exit_x_r, prev_pos.x_offset);
+            prev_pos.x_advance = saturating_add_i32(exit_x_r, prev_pos.x_offset);
             {
-                const int32_t d = saturating_add(entry_x_r, this_pos.x_offset);
-                this_pos.x_advance = saturating_sub(this_pos.x_advance, d);
-                this_pos.x_offset = saturating_sub(this_pos.x_offset, d);
+                const int32_t d = saturating_add_i32(entry_x_r, this_pos.x_offset);
+                this_pos.x_advance = saturating_sub_i32(this_pos.x_advance, d);
+                this_pos.x_offset = saturating_sub_i32(this_pos.x_offset, d);
                 this_pos.y_advance = entry_y_r;
             }
             break;
         case Direction::RightToLeft:
-            prev_pos.x_advance = saturating_sub(prev_pos.x_advance, exit_x_r);
-            prev_pos.x_offset = saturating_sub(prev_pos.x_offset, exit_x_r);
+            prev_pos.x_advance = saturating_sub_i32(prev_pos.x_advance, exit_x_r);
+            prev_pos.x_offset = saturating_sub_i32(prev_pos.x_offset, exit_x_r);
             prev_pos.y_advance = exit_y_r;
             {
-                const int32_t d = saturating_sub(entry_x_r, this_pos.x_offset);
-                this_pos.x_advance = saturating_add(this_pos.x_advance, d);
-                this_pos.x_offset = saturating_add(this_pos.x_offset, d);
+                const int32_t d = saturating_sub_i32(entry_x_r, this_pos.x_offset);
+                this_pos.x_advance = saturating_add_i32(this_pos.x_advance, d);
+                this_pos.x_offset = saturating_add_i32(this_pos.x_offset, d);
             }
             break;
         case Direction::TopToBottom:
-            prev_pos.y_advance = saturating_add(exit_y_r, prev_pos.y_offset);
+            prev_pos.y_advance = saturating_add_i32(exit_y_r, prev_pos.y_offset);
             {
-                const int32_t d = saturating_add(entry_y_r, this_pos.y_offset);
-                this_pos.y_advance = saturating_sub(this_pos.y_advance, d);
-                this_pos.y_offset = saturating_sub(this_pos.y_offset, d);
+                const int32_t d = saturating_add_i32(entry_y_r, this_pos.y_offset);
+                this_pos.y_advance = saturating_sub_i32(this_pos.y_advance, d);
+                this_pos.y_offset = saturating_sub_i32(this_pos.y_offset, d);
                 this_pos.x_advance = entry_x_r;
             }
             break;
         case Direction::BottomToTop:
-            prev_pos.y_advance = saturating_sub(prev_pos.y_advance, exit_y_r);
-            prev_pos.y_offset = saturating_sub(prev_pos.y_offset, exit_y_r);
+            prev_pos.y_advance = saturating_sub_i32(prev_pos.y_advance, exit_y_r);
+            prev_pos.y_offset = saturating_sub_i32(prev_pos.y_offset, exit_y_r);
             prev_pos.x_advance = exit_x_r;
             {
-                const int32_t d = saturating_sub(entry_y_r, this_pos.y_offset);
-                this_pos.y_advance = saturating_add(this_pos.y_advance, d);
-                this_pos.y_offset = saturating_add(this_pos.y_offset, d);
+                const int32_t d = saturating_sub_i32(entry_y_r, this_pos.y_offset);
+                this_pos.y_advance = saturating_add_i32(this_pos.y_advance, d);
+                this_pos.y_offset = saturating_add_i32(this_pos.y_offset, d);
             }
             break;
         case Direction::Invalid:
@@ -1305,8 +1285,8 @@ bool CachedSubtable::apply_cursive_pos(ApplyContext& ctx, uint32_t index) const 
     // The low 16 bits of the props are the lookup flags.
     if ((uint16_t(ctx.lookup_props) & lookup_flags::RIGHT_TO_LEFT) == 0) {
         std::swap(child, parent);
-        x_offset = saturating_neg(x_offset);
-        y_offset = saturating_neg(y_offset);
+        x_offset = saturating_neg_i32(x_offset);
+        y_offset = saturating_neg_i32(y_offset);
     }
 
     // If the child was attached elsewhere, reverse that chain so it now hangs
@@ -1392,7 +1372,7 @@ std::optional<int32_t> cross_offset(const Buffer& buffer, size_t start, bool rev
         const int64_t next = int64_t(index) + (reversed ? -chain : chain);
         if (next < 0 || size_t(next) >= pos.size()) break;
         index = size_t(next);
-        offset = saturating_add(offset, cross(pos[index]));
+        offset = saturating_add_i32(offset, cross(pos[index]));
     }
     return offset;
 }
@@ -1427,9 +1407,9 @@ bool attach_mark(ApplyContext& ctx, const Anchor& base_anchor, const Anchor& mar
     pos.x_offset = x_offset;
     pos.y_offset = y_offset;
     if (horizontal) {
-        pos.y_offset = saturating_add(pos.y_offset, *base_offset);
+        pos.y_offset = saturating_add_i32(pos.y_offset, *base_offset);
     } else {
-        pos.x_offset = saturating_add(pos.x_offset, *base_offset);
+        pos.x_offset = saturating_add_i32(pos.x_offset, *base_offset);
     }
     pos.set_attach_type(attach_type::MARK);
     pos.set_attach_chain(int16_t(chain));
