@@ -618,12 +618,52 @@ void Buffer::set_cluster(GlyphInfo& info, uint32_t cluster, ot::Mask mask) {
 }
 
 void Buffer::unsafe_to_break(size_t start, size_t end) {
-    // Port of the monotone-disabled branch of `merge_clusters`.
-    const uint32_t mask = GlyphFlags::UNSAFE_TO_BREAK | GlyphFlags::UNSAFE_TO_CONCAT;
-    if (end > len_) end = len_;
-    for (size_t i = start; i < end && i < info_.size(); ++i) {
-        if (info_[i].cluster != info_[start < info_.size() ? start : i].cluster) {
-            info_[i].mask |= mask;
+    set_glyph_flags(GlyphFlags::UNSAFE_TO_BREAK | GlyphFlags::UNSAFE_TO_CONCAT, start, end,
+                    true, false);
+}
+
+void Buffer::unsafe_to_break_from_outbuffer(size_t start, size_t end) {
+    set_glyph_flags(GlyphFlags::UNSAFE_TO_BREAK | GlyphFlags::UNSAFE_TO_CONCAT, start, end,
+                    true, true);
+}
+
+void Buffer::unsafe_to_concat_from_outbuffer(size_t start, size_t end) {
+    if ((flags_ & buffer_flags::PRODUCE_UNSAFE_TO_CONCAT) == 0) return;
+    set_glyph_flags(GlyphFlags::UNSAFE_TO_CONCAT, start, end, false, true);
+}
+
+void Buffer::set_glyph_flags(uint32_t flags, std::optional<size_t> start,
+                             std::optional<size_t> end, bool interior,
+                             bool from_out_buffer) {
+    // If the range is not specified, ie. whole buffer, allow it. But if range
+    // *is* specified, reject if range is too large.
+    if (start.has_value() && end.has_value()) {
+        if (*end - *start > 255) return;
+    }
+
+    const size_t s = start.value_or(0);
+    const size_t e = std::min(end.value_or(len_), len_);
+
+    if (interior && !from_out_buffer && e - s < 2) return;
+
+    // Port of `_set_glyph_flags_impl`.
+    if (!from_out_buffer || !have_output_) {
+        if (!interior) {
+            for (size_t i = s; i < e && i < info_.size(); ++i) info_[i].mask |= flags;
+        } else {
+            const uint32_t cluster = infos_find_min_cluster(info_, s, e, std::nullopt);
+            infos_set_glyph_flags(false, s, e, cluster, flags);
+        }
+    } else {
+        if (!interior) {
+            auto& out = out_info_mut();
+            for (size_t i = s; i < out_len_ && i < out.size(); ++i) out[i].mask |= flags;
+            for (size_t i = idx_; i < e && i < info_.size(); ++i) info_[i].mask |= flags;
+        } else {
+            uint32_t cluster = infos_find_min_cluster(info_, idx_, e, std::nullopt);
+            cluster = infos_find_min_cluster(out_info(), s, out_len_, cluster);
+            infos_set_glyph_flags(true, s, out_len_, cluster, flags);
+            infos_set_glyph_flags(false, idx_, e, cluster, flags);
         }
     }
 }
@@ -643,8 +683,74 @@ void Buffer::merge_out_clusters(size_t start, size_t end) {
     merge_out_clusters_impl(start, end);
 }
 
-void Buffer::merge_clusters_impl(size_t start, size_t end) {
+uint32_t Buffer::infos_find_min_cluster(const std::vector<GlyphInfo>& infos, size_t start,
+                                      size_t end,
+                                      std::optional<uint32_t> cluster) const {
+    uint32_t min_cluster = cluster.value_or(UINT32_MAX);
+
+    if (start == end) return min_cluster;
+    if (start >= infos.size()) return min_cluster;
+    const size_t clamped_end = std::min(end, infos.size());
+    if (clamped_end <= start) return min_cluster;
+
+    if (!is_monotone(cluster_level_from(cluster_level_))) {
+        for (size_t i = start; i < clamped_end; ++i) {
+            min_cluster = std::min(min_cluster, infos[i].cluster);
+        }
+    }
+
+    const uint32_t first = infos[start].cluster;
+    const uint32_t last = infos[clamped_end - 1].cluster;
+    return std::min(min_cluster, std::min(first, last));
+}
+
+void Buffer::infos_set_glyph_flags(bool out_info, size_t start, size_t end,
+                                   uint32_t cluster, uint32_t mask) {
+    if (start == end) return;
+
+    // Charged as in HarfBuzz's hb_buffer_t::_infos_set_glyph_flags().
     max_ops_ -= static_cast<int32_t>(end - start);
+    if (max_ops_ < 0) successful_ = false;
+
+    // Port of `set_cluster_flags`.
+    std::vector<GlyphInfo>& infos = out_info ? out_info_mut() : info_;
+    if (start >= infos.size() || end > infos.size()) {
+        index_failed();
+        return;
+    }
+
+    const uint32_t cluster_first = infos[start].cluster;
+    const uint32_t cluster_last = infos[end - 1].cluster;
+
+    if (!is_monotone(cluster_level_from(cluster_level_)) ||
+        (cluster != cluster_first && cluster != cluster_last)) {
+        for (size_t i = start; i < end; ++i) {
+            if (infos[i].cluster != cluster) infos[i].mask |= mask;
+        }
+        return;
+    }
+
+    // Monotone clusters.
+    if (cluster == cluster_first) {
+        size_t i = end;
+        while (start < i) {
+            GlyphInfo& info = infos[i - 1];
+            if (info.cluster == cluster_first) break;
+            if (cluster != info.cluster) info.mask |= mask;
+            --i;
+        }
+    } else {
+        size_t i = start;
+        while (i < end) {
+            GlyphInfo& info = infos[i];
+            if (info.cluster == cluster_last) break;
+            if (cluster != info.cluster) info.mask |= mask;
+            ++i;
+        }
+    }
+}
+
+void Buffer::merge_clusters_impl(size_t start, size_t end) {    max_ops_ -= static_cast<int32_t>(end - start);
     if (max_ops_ < 0) {
         successful_ = false;
         return;

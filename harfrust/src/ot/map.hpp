@@ -18,6 +18,11 @@
 
 namespace harfrust::ot {
 
+/// Port of `OtMap::MAX_BITS` / `MAX_VALUE`: the largest feature value the map
+/// can encode, which also marks "pick a random alternate".
+inline constexpr uint32_t OT_MAP_MAX_BITS = 8;
+inline constexpr uint32_t OT_MAP_MAX_VALUE = (uint32_t(1) << OT_MAP_MAX_BITS) - 1;
+
 /// Port of `type Mask = u32`.
 using Mask = uint32_t;
 

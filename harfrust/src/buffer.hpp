@@ -323,6 +323,21 @@ public:
     void merge_clusters(size_t start, size_t end);
     void merge_out_clusters(size_t start, size_t end);
     void unsafe_to_break(size_t start, size_t end);
+    /// Port of `unsafe_to_break_from_outbuffer`: the range is output-buffer
+    /// indices, split across the out-buffer and the remaining input.
+    void unsafe_to_break_from_outbuffer(size_t start, size_t end);
+    /// Port of `unsafe_to_concat_from_outbuffer`.
+    void unsafe_to_concat_from_outbuffer(size_t start, size_t end);
+    /// Port of `set_glyph_flags`.
+    void set_glyph_flags(uint32_t flags, std::optional<size_t> start,
+                         std::optional<size_t> end, bool interior, bool from_out_buffer);
+    /// Port of `_infos_find_min_cluster`.
+    [[nodiscard]] uint32_t infos_find_min_cluster(const std::vector<GlyphInfo>& infos,
+                                                  size_t start, size_t end,
+                                                  std::optional<uint32_t> cluster) const;
+    /// Port of `_infos_set_glyph_flags`.
+    void infos_set_glyph_flags(bool out_info, size_t start, size_t end, uint32_t cluster,
+                               uint32_t mask);
     void merge_clusters_impl(size_t start, size_t end);
     void merge_out_clusters_impl(size_t start, size_t end);
     /// `merge_clusters`, callable from the header's inline template.

@@ -3,6 +3,8 @@
 
 #include "ot/lookup/lookup.hpp"
 
+#include <bit>
+
 #include "ot/lookup/offsets.hpp"
 #include "ot/lookup/uints.hpp"
 
@@ -58,6 +60,31 @@ bool read_single_subst(std::span<const uint8_t> data, CachedSubtable& out) {
             // The wide formats are not ported yet.
             return false;
     }
+}
+
+/// The number of glyphs a coverage covers. Used for the count of a
+/// ReverseChainSubst's substitute array, which the format does not store.
+size_t coverage_size(const Coverage& coverage) {
+    switch (coverage.kind) {
+        case Coverage::Kind::None: return 0;
+        case Coverage::Kind::Glyphs: return coverage.glyphs.size();
+        case Coverage::Kind::Glyphs24: return coverage.glyphs24.size();
+        case Coverage::Kind::Ranges: {
+            size_t n = 0;
+            for (const auto& r : coverage.ranges) {
+                n += size_t(r.end_glyph_id) - size_t(r.start_glyph_id) + 1;
+            }
+            return n;
+        }
+        case Coverage::Kind::Ranges24: {
+            size_t n = 0;
+            for (const auto& r : coverage.ranges24) {
+                n += size_t(r.end_glyph_id) - size_t(r.start_glyph_id) + 1;
+            }
+            return n;
+        }
+    }
+    return 0;
 }
 
 /// Reads a GSUB MultipleSubst subtable at the start of `data`.
@@ -167,6 +194,114 @@ bool read_ligature_subst(std::span<const uint8_t> data, CachedSubtable& out) {
     return true;
 }
 
+/// Reads a GSUB AlternateSubst subtable at the start of `data`.
+///
+/// Port of `gsub::AlternateSubst::read` (format 1) plus the alternate sets:
+/// each set is a count followed by that many glyph ids.
+bool read_alternate_subst(std::span<const uint8_t> data, CachedSubtable& out) {
+    const auto format = Uints::at(data, 0, 1, 2);
+    if (!format.has_value() || format->get(0).value() != 1) return false;
+
+    const auto coverage_offset = Uints::at(data, 2, 1, 2);
+    const auto count = Uints::at(data, 4, 1, 2);
+    if (!coverage_offset.has_value() || !count.has_value()) return false;
+
+    const size_t cov_at = coverage_offset->get(0).value();
+    if (cov_at >= data.size()) return false;
+
+    out.kind = SubtableKind::AlternateSubst;
+    out.coverage = Coverage::new_(data.subspan(cov_at));
+    if (out.coverage.is_none()) return false;
+
+    const size_t n = count->get(0).value();
+    const auto offsets = Uints::at(data, 6, n, 2);
+    if (!offsets.has_value() && n != 0) return false;
+
+    out.alternate.sets.clear();
+    out.alternate.sets.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        const size_t set_at = offsets->get(i).value();
+        if (set_at >= data.size()) return false;
+        const auto set_data = data.subspan(set_at);
+        const auto set_count = Uints::at(set_data, 0, 1, 2);
+        if (!set_count.has_value()) return false;
+        const size_t m = set_count->get(0).value();
+        const auto glyphs = Uints::at(set_data, 2, m, 2);
+        if (!glyphs.has_value() && m != 0) return false;
+        std::vector<uint16_t> set;
+        set.reserve(m);
+        for (size_t k = 0; k < m; ++k) set.push_back(uint16_t(glyphs->get(k).value()));
+        out.alternate.sets.push_back(std::move(set));
+    }
+    return true;
+}
+
+/// Reads a GSUB ReverseChainSingleSubst subtable at the start of `data`.
+///
+/// Port of `gsub::ReverseChainSingleSubst::read` (format 1) plus the two
+/// coverage arrays and the substitute list.
+bool read_reverse_chain_subst(std::span<const uint8_t> data, CachedSubtable& out) {
+    const auto format = Uints::at(data, 0, 1, 2);
+    if (!format.has_value() || format->get(0).value() != 1) return false;
+
+    const auto coverage_offset = Uints::at(data, 2, 1, 2);
+    const auto backtrack_count = Uints::at(data, 4, 1, 2);
+    if (!coverage_offset.has_value() || !backtrack_count.has_value()) return false;
+
+    const size_t cov_at = coverage_offset->get(0).value();
+    if (cov_at >= data.size()) return false;
+
+    out.kind = SubtableKind::ReverseChainSubst;
+    out.coverage = Coverage::new_(data.subspan(cov_at));
+    if (out.coverage.is_none()) return false;
+
+    const size_t back_n = backtrack_count->get(0).value();
+    const auto back_offsets = Uints::at(data, 6, back_n, 2);
+    if (!back_offsets.has_value() && back_n != 0) return false;
+
+    // The lookahead count follows the backtrack offsets.
+    const size_t lookahead_count_at = 6 + back_n * 2;
+    const auto lookahead_count = Uints::at(data, lookahead_count_at, 1, 2);
+    if (!lookahead_count.has_value()) return false;
+    const size_t look_n = lookahead_count->get(0).value();
+    const size_t look_offsets_at = lookahead_count_at + 2;
+    const auto look_offsets = Uints::at(data, look_offsets_at, look_n, 2);
+    if (!look_offsets.has_value() && look_n != 0) return false;
+
+    // Then the substitutes, one per covered glyph.
+    const size_t subs_at = look_offsets_at + look_n * 2;
+    const size_t sub_n = out.coverage.glyphs.size() + out.coverage.ranges.size() +
+                         out.coverage.glyphs24.size() + out.coverage.ranges24.size();
+    // The count is the coverage size; read it from the coverage itself rather
+    // than from the ranges' widths.
+    const size_t covered = coverage_size(out.coverage);
+    const auto subs = Uints::at(data, subs_at, covered, 2);
+    if (!subs.has_value() && covered != 0) return false;
+
+    out.reverse.substitutes.clear();
+    out.reverse.substitutes.reserve(covered);
+    for (size_t i = 0; i < covered; ++i) {
+        out.reverse.substitutes.push_back(uint16_t(subs->get(i).value()));
+    }
+    (void)sub_n;
+
+    out.reverse.backtrack.clear();
+    out.reverse.backtrack.reserve(back_n);
+    for (size_t i = 0; i < back_n; ++i) {
+        const size_t at = back_offsets->get(i).value();
+        if (at == 0 || at >= data.size()) return false;
+        out.reverse.backtrack.push_back(Coverage::new_(data.subspan(at)));
+    }
+    out.reverse.lookahead.clear();
+    out.reverse.lookahead.reserve(look_n);
+    for (size_t i = 0; i < look_n; ++i) {
+        const size_t at = look_offsets->get(i).value();
+        if (at == 0 || at >= data.size()) return false;
+        out.reverse.lookahead.push_back(Coverage::new_(data.subspan(at)));
+    }
+    return true;
+}
+
 /// Fills `out.digest` from the subtable's coverage, as `finish` does.
 void fill_digest_from_coverage(CachedSubtable& out) {
     for (uint16_t glyph : out.coverage.glyphs) out.digest.add(glyph);
@@ -199,6 +334,90 @@ bool CachedSubtable::apply(ApplyContext& ctx, uint32_t index) const {
             return apply_multiple_subst(ctx, index);
         case SubtableKind::LigatureSubst:
             return apply_ligature_subst(ctx, index);
+        case SubtableKind::AlternateSubst:
+            return apply_alternate_subst(ctx, index);
+        case SubtableKind::ReverseChainSubst:
+            return apply_reverse_chain_subst(ctx, index);
+    }
+    return false;
+}
+
+bool CachedSubtable::apply_alternate_subst(ApplyContext& ctx, uint32_t index) const {
+    if (index >= alternate.sets.size()) return false;
+    const std::vector<uint16_t>& alternates = alternate.sets[index];
+    if (alternates.empty()) return false;
+
+    const GlyphInfo* cur = ctx.buffer->cur(0);
+    if (!cur) return false;
+    const Mask glyph_mask = cur->mask;
+    const Mask lookup_mask = ctx.lookup_mask();
+    // This breaks if two features enable the lookup together.
+    uint32_t alt_index = (lookup_mask & glyph_mask) >> std::countr_zero(lookup_mask);
+    // The maximum value picks a random alternate under the `rand` feature.
+    if (alt_index == OT_MAP_MAX_VALUE && ctx.random) {
+        // Changing the random state makes every position unsafe to break.
+        ctx.buffer->unsafe_to_break(0, ctx.buffer->len());
+        alt_index = ctx.random_number() % uint32_t(alternates.size()) + 1;
+    }
+    // `u16::try_from(alt_index)?.checked_sub(1)?`
+    if (alt_index > 0xFFFF) return false;
+    const uint16_t as_u16 = uint16_t(alt_index);
+    if (as_u16 == 0) return false;
+    const size_t chosen = size_t(as_u16) - 1;
+    if (chosen >= alternates.size()) return false;
+
+    ctx.replace_glyph(alternates[chosen]);
+    return true;
+}
+
+bool CachedSubtable::apply_reverse_chain_subst(ApplyContext& ctx, uint32_t index) const {
+    // Reverse chaining lookups can't be nested.
+    if (ctx.nesting_level_left != MAX_NESTING_LEVEL) return false;
+    if (index >= reverse.substitutes.size()) return false;
+    const uint16_t substitute = reverse.substitutes[index];
+
+    size_t start_index = 0;
+    size_t end_index = 0;
+
+    // The two matchers walk the backtrack and lookahead coverage arrays, one
+    // coverage per position.
+    struct CoverageMatch {
+        const std::vector<Coverage>* coverages;
+        bool operator()(GlyphInfo& info, uint32_t glyph_data [[maybe_unused]]) const {
+            return (*coverages)[glyph_data].covers(info.glyph_id);
+        }
+    };
+
+    // `match_backtrack`/`match_lookahead` give the predicate the *index* into
+    // the coverage array as `glyph_data`, and `covered_at` looks that up.
+    MatchFn back_fn = [this](GlyphInfo& info, uint32_t at) {
+        if (at >= reverse.backtrack.size()) return false;
+        return reverse.backtrack[at].covers(info.glyph_id);
+    };
+    std::vector<uint32_t> back_indices(reverse.backtrack.size());
+    for (size_t i = 0; i < back_indices.size(); ++i) back_indices[i] = uint32_t(i);
+
+    MatchFn look_fn = [this](GlyphInfo& info, uint32_t at) {
+        if (at >= reverse.lookahead.size()) return false;
+        return reverse.lookahead[at].covers(info.glyph_id);
+    };
+    std::vector<uint32_t> look_indices(reverse.lookahead.size());
+    for (size_t i = 0; i < look_indices.size(); ++i) look_indices[i] = uint32_t(i);
+
+    const bool backtrack_ok =
+        match_backtrack(ctx, back_indices, &back_fn, start_index);
+    const bool lookahead_ok =
+        backtrack_ok && match_lookahead(ctx, look_indices, &look_fn,
+                                        ctx.buffer->idx() + 1, end_index);
+    if (backtrack_ok && lookahead_ok) {
+        ctx.buffer->unsafe_to_break_from_outbuffer(start_index, end_index);
+        if (!ctx.replace_glyph_inplace(substitute).has_value()) {
+            ctx.buffer->index_failed();
+        }
+        return true;
+    }
+    if (backtrack_ok) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(start_index, end_index);
     }
     return false;
 }
@@ -368,14 +587,22 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             const auto inner = data.subspan(at);
             if (real_type == 1) ok = read_single_subst(inner, subtable);
             if (real_type == 2) ok = read_multiple_subst(inner, subtable);
+            if (real_type == 3) ok = read_alternate_subst(inner, subtable);
             if (real_type == 4) ok = read_ligature_subst(inner, subtable);
-            if (real_type == 8) cached.is_reversed = true;
+            if (real_type == 8) {
+                ok = read_reverse_chain_subst(inner, subtable);
+                cached.is_reversed = true;
+            }
         } else if (is_subst && lookup->lookup_type == 1) {
             ok = read_single_subst(data, subtable);
         } else if (is_subst && lookup->lookup_type == 2) {
             ok = read_multiple_subst(data, subtable);
+        } else if (is_subst && lookup->lookup_type == 3) {
+            ok = read_alternate_subst(data, subtable);
         } else if (is_subst && lookup->lookup_type == 4) {
             ok = read_ligature_subst(data, subtable);
+        } else if (is_subst && lookup->lookup_type == 8) {
+            ok = read_reverse_chain_subst(data, subtable);
         }
 
         if (!ok) continue;

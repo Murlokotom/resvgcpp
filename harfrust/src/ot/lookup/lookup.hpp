@@ -39,6 +39,10 @@ enum class SubtableKind : uint8_t {
     MultipleSubst,
     /// GSUB lookup type 4: a sequence becomes one glyph.
     LigatureSubst,
+    /// GSUB lookup type 3: choose one alternate by the feature value.
+    AlternateSubst,
+    /// GSUB lookup type 8: a chaining substitution applied backwards.
+    ReverseChainSubst,
 };
 
 /// Port of `gsub::SingleSubst1` (the format-1 mapping, applied as `+delta`).
@@ -88,6 +92,23 @@ struct LigatureSubst {
     std::vector<std::vector<Ligature>> sets;
 };
 
+/// Port of `gsub::AlternateSubst1`: `sets[coverage index]` lists the
+/// alternatives for the covered glyph.
+struct AlternateSubst {
+    std::vector<std::vector<uint16_t>> sets;
+};
+
+/// Port of `gsub::ReverseChainSubst1`: substitutes plus the backtrack and
+/// lookahead contexts, each a list of coverages.
+struct ReverseChainSubst {
+    /// The substitute for coverage index `i`.
+    std::vector<uint16_t> substitutes;
+    /// The backtrack coverages, nearest first.
+    std::vector<Coverage> backtrack;
+    /// The lookahead coverages, nearest first.
+    std::vector<Coverage> lookahead;
+};
+
 /// Port of `CachedSubtable`.
 class CachedSubtable {
 public:
@@ -105,6 +126,10 @@ public:
     MultipleSubst multiple;
     /// LigatureSubst payload.
     LigatureSubst ligature;
+    /// AlternateSubst payload.
+    AlternateSubst alternate;
+    /// ReverseChainSubst payload.
+    ReverseChainSubst reverse;
 
     /// Port of `coverage_index`.
     [[nodiscard]] std::optional<uint32_t> coverage_index(uint32_t glyph) const {
@@ -120,6 +145,10 @@ public:
     /// Port of `apply_ligature_set` / `apply_ligature`.
     bool apply_ligature_subst(ApplyContext& ctx, uint32_t index) const;
     bool apply_one_ligature(ApplyContext& ctx, const Ligature& lig) const;
+    /// Port of `apply_alternate_set`.
+    bool apply_alternate_subst(ApplyContext& ctx, uint32_t index) const;
+    /// Port of `ReverseChainSubst1::apply`.
+    bool apply_reverse_chain_subst(ApplyContext& ctx, uint32_t index) const;
 };
 
 /// Port of `CachedLookup`.
