@@ -378,17 +378,14 @@ bool CachedSubtable::apply_cursive_pos(ApplyContext& ctx, uint32_t index) const 
                 const int32_t d = saturating_add_i32(entry_x_r, this_pos.x_offset);
                 this_pos.x_advance = saturating_sub_i32(this_pos.x_advance, d);
                 this_pos.x_offset = saturating_sub_i32(this_pos.x_offset, d);
-                this_pos.y_advance = entry_y_r;
             }
             break;
         case Direction::RightToLeft:
-            prev_pos.x_advance = saturating_sub_i32(prev_pos.x_advance, exit_x_r);
-            prev_pos.x_offset = saturating_sub_i32(prev_pos.x_offset, exit_x_r);
-            prev_pos.y_advance = exit_y_r;
             {
-                const int32_t d = saturating_sub_i32(entry_x_r, this_pos.x_offset);
-                this_pos.x_advance = saturating_add_i32(this_pos.x_advance, d);
-                this_pos.x_offset = saturating_add_i32(this_pos.x_offset, d);
+                const int32_t d = saturating_add_i32(exit_x_r, prev_pos.x_offset);
+                prev_pos.x_advance = saturating_sub_i32(prev_pos.x_advance, d);
+                prev_pos.x_offset = saturating_sub_i32(prev_pos.x_offset, d);
+                this_pos.x_advance = saturating_add_i32(entry_x_r, this_pos.x_offset);
             }
             break;
         case Direction::TopToBottom:
@@ -397,17 +394,14 @@ bool CachedSubtable::apply_cursive_pos(ApplyContext& ctx, uint32_t index) const 
                 const int32_t d = saturating_add_i32(entry_y_r, this_pos.y_offset);
                 this_pos.y_advance = saturating_sub_i32(this_pos.y_advance, d);
                 this_pos.y_offset = saturating_sub_i32(this_pos.y_offset, d);
-                this_pos.x_advance = entry_x_r;
             }
             break;
         case Direction::BottomToTop:
-            prev_pos.y_advance = saturating_sub_i32(prev_pos.y_advance, exit_y_r);
-            prev_pos.y_offset = saturating_sub_i32(prev_pos.y_offset, exit_y_r);
-            prev_pos.x_advance = exit_x_r;
             {
-                const int32_t d = saturating_sub_i32(entry_y_r, this_pos.y_offset);
-                this_pos.y_advance = saturating_add_i32(this_pos.y_advance, d);
-                this_pos.y_offset = saturating_add_i32(this_pos.y_offset, d);
+                const int32_t d = saturating_add_i32(exit_y_r, prev_pos.y_offset);
+                prev_pos.y_advance = saturating_sub_i32(prev_pos.y_advance, d);
+                prev_pos.y_offset = saturating_sub_i32(prev_pos.y_offset, d);
+                this_pos.y_advance = entry_y_r;
             }
             break;
         case Direction::Invalid:
