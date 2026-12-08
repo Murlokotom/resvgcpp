@@ -20,6 +20,22 @@
 #include <string_view>
 #include <vector>
 
+#if defined(RESVGCPP_HARFRUST_PORTED)
+// The in-tree port's own types. `usvg` names the same things it always did
+// (`harfrust::Font`, `harfrust::ShaperFont`, `harfrust::Buffer`, `shape`), but
+// they are the port's, not the shim's. `Font` and the `ShaperFont` constructor
+// that takes one live in `font.hpp`; the rest are the port's own headers.
+#include "buffer.hpp"
+#include "feature.hpp"
+#include "font.hpp"
+#include "plan.hpp"
+#include "script.hpp"
+#include "shape.hpp"
+#include "shaper_font.hpp"
+#include "tag.hpp"
+
+#else
+
 namespace harfrust {
 
 /// Port of `harfrust::Tag` for the parts `usvg` touches.
@@ -190,3 +206,5 @@ enum class ShapeError { None, AlreadyShaped, DirectionUnset };
 ShapeError shape(const ShaperFont& font, Buffer& buffer, const ShapeOptions& options);
 
 } // namespace harfrust
+
+#endif // RESVGCPP_HARFRUST_PORTED

@@ -32,13 +32,12 @@ if(NOT RESVGCPP_HARFRUST MATCHES "^(HARFBUZZ|PORTED)$")
     "RESVGCPP_HARFRUST must be HARFBUZZ or PORTED (got '${RESVGCPP_HARFRUST}')")
 endif()
 
+# Both backends export the same `harfrust::` names, so the choice is a compile
+# definition plus which sources and libraries go into the `harfrust` target.
 if(RESVGCPP_HARFRUST STREQUAL "PORTED")
-  message(FATAL_ERROR
-    "RESVGCPP_HARFRUST=PORTED is not usable yet: the shaping core is still being "
-    "ported (the value types, buffer plumbing, Unicode property layer and the "
-    "GSUB/GPOS table readers are done; the lookup implementations and shapers "
-    "are not). Build with RESVGCPP_HARFRUST=HARFBUZZ, or see PORTING_STATUS.md "
-    "for the current stage.")
+  message(STATUS "harfrust backend: PORTED (in-tree, no HarfBuzz)")
+else()
+  message(STATUS "harfrust backend: HARFBUZZ (system library)")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -79,6 +78,7 @@ set(_harfrust_ported_sources
   src/plan.cpp
   src/planner.cpp
   src/shape.cpp
+  src/font.cpp
   src/ot/gpos/mod.cpp
 )
 
@@ -97,18 +97,32 @@ target_link_libraries(harfrust-ported PUBLIC read-fonts)
 # The backend a consumer links
 # ---------------------------------------------------------------------------
 
-add_library(harfrust src/lib.cpp)
+# One target, two compositions. In PORTED mode it *is* the port: the same
+# sources as `harfrust-ported`, with `RESVGCPP_HARFRUST_PORTED` set so `lib.hpp`
+# presents the port's own types and no HarfBuzz is linked anywhere. In HARFBUZZ
+# mode it is the shim over the system library.
+if(RESVGCPP_HARFRUST STREQUAL "PORTED")
+  add_library(harfrust ${_harfrust_ported_sources})
+  target_compile_definitions(harfrust PUBLIC RESVGCPP_HARFRUST_PORTED)
+else()
+  add_library(harfrust src/lib.cpp)
+endif()
 
 target_include_directories(harfrust PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/resvgcpp>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/resvgcpp/harfrust/src>)
 
-# HarfBuzz supplies shaping in HARFBUZZ mode; `read-fonts` is needed for the
-# table readers the shim shares with the port.
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
-target_link_libraries(harfrust PUBLIC PkgConfig::HARFBUZZ read-fonts)
+if(RESVGCPP_HARFRUST STREQUAL "PORTED")
+  # No HarfBuzz: the port reads the tables itself.
+  target_link_libraries(harfrust PUBLIC read-fonts)
+else()
+  # HarfBuzz supplies shaping; `read-fonts` is needed for the table readers the
+  # shim shares with the port.
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
+  target_link_libraries(harfrust PUBLIC PkgConfig::HARFBUZZ read-fonts)
+endif()
 
 foreach(_target harfrust harfrust-ported)
   if(MSVC)

@@ -41,6 +41,19 @@ struct ShapeOptions {
     const ShapePlan* plan = nullptr;
     const std::vector<Feature>* features = nullptr;
     std::optional<float> point_size;
+
+    /// Port of `ShapeOptions::new`.
+    static ShapeOptions new_() { return ShapeOptions{}; }
+    /// Port of `ShapeOptions::plan`.
+    ShapeOptions& set_plan(const ShapePlan* p) {
+        plan = p;
+        return *this;
+    }
+    /// Port of `ShapeOptions::features`.
+    ShapeOptions& set_features(const std::vector<Feature>* f) {
+        features = f;
+        return *this;
+    }
 };
 
 /// Port of `shape`.

@@ -13,6 +13,7 @@
 #include <span>
 #include <vector>
 
+#include "font.hpp"
 #include "font_data.hpp"
 #include "model/glyph_metrics.hpp"
 #include "ot/data.hpp"
@@ -47,6 +48,17 @@ class ShaperFont {
 public:
     /// Port of `ShaperFont::new`. `data` must outlive the font.
     explicit ShaperFont(std::span<const uint8_t> data, uint32_t index = 0);
+
+    /// Port of `ShaperFont::new(font)`.
+    ///
+    /// The interface (`lib.hpp`) passes a `Font`, which owns the bytes; this
+    /// constructor is the bridge, and it is the only place the two spellings
+    /// meet.
+    explicit ShaperFont(const Font& font)
+        : ShaperFont(font.data != nullptr
+                         ? std::span<const uint8_t>(font.data->data(), font.data->size())
+                         : std::span<const uint8_t>(),
+                     font.index) {}
 
     /// Virtual only so a test can supply a synthetic font: the shaper logic
     /// depends on *which* codepoints a face covers, and the corpus has no CJK
