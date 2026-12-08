@@ -12,14 +12,17 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "buffer_glyph.hpp"
+#include "scratch_flags.hpp"
 #include "direction.hpp"
 #include "language.hpp"
 #include "ot/map.hpp"
@@ -131,17 +134,25 @@ public:
     /// Port of `set_serial`.
     void set_serial(uint32_t s) { serial_ = s; }
 
+    /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_DEFAULT_IGNORABLES`.
+    static constexpr uint32_t SCRATCH_FLAG_HAS_DEFAULT_IGNORABLES =
+        scratch_flags::HAS_DEFAULT_IGNORABLES;
     /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT`: set once any GPOS
     /// lookup attaches a glyph, which `position_finish_offsets` checks.
-    static constexpr uint32_t SCRATCH_FLAG_HAS_GPOS_ATTACHMENT = 0x00000008;
+    static constexpr uint32_t SCRATCH_FLAG_HAS_GPOS_ATTACHMENT =
+        scratch_flags::HAS_GPOS_ATTACHMENT;
     /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_SPACE_FALLBACK`.
-    static constexpr uint32_t SCRATCH_FLAG_HAS_SPACE_FALLBACK = 0x00000010;
+    static constexpr uint32_t SCRATCH_FLAG_HAS_SPACE_FALLBACK =
+        scratch_flags::HAS_SPACE_FALLBACK;
     /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_CGJ`.
-    static constexpr uint32_t SCRATCH_FLAG_HAS_CGJ = 0x00000020;
+    static constexpr uint32_t SCRATCH_FLAG_HAS_CGJ = scratch_flags::HAS_CGJ;
     /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK`.
-    static constexpr uint32_t SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK = 0x00000040;
+    static constexpr uint32_t SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK =
+        scratch_flags::HAS_VARIATION_SELECTOR_FALLBACK;
     /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_CONTINUATIONS`.
-    static constexpr uint32_t SCRATCH_FLAG_HAS_CONTINUATIONS = 0x00000080;
+    static constexpr uint32_t SCRATCH_FLAG_HAS_CONTINUATIONS = scratch_flags::HAS_CONTINUATIONS;
+    /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_FRACTION_SLASH`.
+    static constexpr uint32_t SCRATCH_FLAG_HAS_FRACTION_SLASH = scratch_flags::HAS_FRACTION_SLASH;
 
     /// Port of `scratch_flags`.
     [[nodiscard]] uint32_t scratch_flags() const { return scratch_flags_; }
@@ -198,6 +209,17 @@ public:
     [[nodiscard]] const std::vector<GlyphInfo>& glyph_infos() const { return info_; }
     /// Port of `glyph_infos_mut`.
     [[nodiscard]] std::vector<GlyphInfo>& glyph_infos_mut() { return info_; }
+    /// Port of `info_slice_mut`: the live glyphs only, not the whole allocation.
+    [[nodiscard]] std::span<GlyphInfo> info_slice_mut() {
+        return std::span<GlyphInfo>(info_.data(), std::min(len_, info_.size()));
+    }
+    /// Port of `infos_and_positions_mut`, zipped by index.
+    [[nodiscard]] std::pair<std::span<GlyphInfo>, std::span<GlyphPosition>>
+    infos_and_positions_mut() {
+        const size_t n = std::min({len_, info_.size(), pos_.size()});
+        return {std::span<GlyphInfo>(info_.data(), n),
+                std::span<GlyphPosition>(pos_.data(), n)};
+    }
     /// Port of `glyph_positions`.
     [[nodiscard]] const std::vector<GlyphPosition>& glyph_positions() const { return pos_; }
     /// Port of `glyph_positions_mut`.
@@ -303,6 +325,23 @@ public:
         }
     }
 
+    /// Port of `allocate_unicode_vars` / `deallocate_unicode_vars`.
+    ///
+    /// Rust allocates the `UNICODE_PROPS_VAR` bit range and asserts it is live;
+    /// the port keeps the properties as a named member, so the only work left
+    /// is the assertion `assert_unicode_vars` performs. The pair is kept so
+    /// `shape()` reads like the Rust.
+    void allocate_unicode_vars() {}
+    void deallocate_unicode_vars() {}
+    /// Port of `allocate_gsubgpos_vars` / `deallocate_gsubgpos_vars` (the
+    /// ligature and glyph props, also named members here).
+    void allocate_gsubgpos_vars() {}
+    void deallocate_gsubgpos_vars() {}
+    /// Port of `assert_unicode_vars` / `assert_gsubgpos_vars`: upstream these
+    /// are debug assertions; nothing to check with named members.
+    void assert_unicode_vars() {}
+    void assert_gsubgpos_vars() {}
+
     /// Port of `delete_glyphs_inplace`. A template because Rust takes a
     /// closure; the body is here so it can be inlined per call site.
     template <typename Filter>
@@ -363,6 +402,50 @@ public:
     void merge_out_clusters(size_t start, size_t end);
     /// Port of `merge_out_grapheme_clusters`.
     void merge_out_grapheme_clusters(size_t start, size_t end);
+    /// Port of `merge_grapheme_clusters`: `merge_clusters` unless the level is
+    /// `MONOTONE_CHARACTERS`.
+    void merge_grapheme_clusters(size_t start, size_t end);
+    /// Port of `group_end`: the end of the run starting at `start` whose
+    /// adjacent glyphs all satisfy `group`.
+    template <typename Group>
+    size_t group_end(size_t start, Group group) const {
+        start += 1;
+        while (start < len_) {
+            if (start >= info_.size() || start == 0) break;
+            if (!group(info_[start - 1], info_[start])) break;
+            start += 1;
+        }
+        return start;
+    }
+    /// Port of `reverse_groups`: reverses each group, then the whole run.
+    template <typename Group>
+    void reverse_groups(Group group, bool merge) {
+        if (is_empty()) return;
+
+        size_t start = 0;
+        size_t i = 1;
+        while (i < len_) {
+            if (i >= info_.size()) {
+                index_failed();
+                break;
+            }
+            if (!group(info_[i - 1], info_[i])) {
+                if (merge) merge_clusters(start, i);
+                reverse_range(start, i);
+                start = i;
+            }
+            ++i;
+        }
+
+        if (merge) merge_clusters(start, i);
+        reverse_range(start, i);
+        reverse();
+    }
+    /// Port of `cluster_level`. Only the default level is used so far; the
+    /// field exists because `merge_grapheme_clusters` and `reverse_graphemes`
+    /// branch on it.
+    [[nodiscard]] uint8_t cluster_level() const { return cluster_level_; }
+    void set_cluster_level(uint8_t level) { cluster_level_ = level; }
     /// Port of `sort`: a stable insertion sort over `info_[start..end]` using the
     /// Rust predicate (`cmp(prev, item)` means "move item before prev").
     template <typename Cmp>

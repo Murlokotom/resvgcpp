@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "ot/map.hpp"
+#include "scratch_flags.hpp"
 #include "unicode/mod.hpp"
 
 namespace harfrust {
@@ -254,6 +255,61 @@ struct GlyphInfo {
     }
     /// Port of `is_unicode_mark`.
     [[nodiscard]] bool is_unicode_mark() const { return general_category().is_mark(); }
+    /// Port of `init_unicode_props`: fills `unicode_props` from the codepoint,
+    /// raising the scratch flags this shape depends on.
+    ///
+    /// Rust takes `&mut ScratchFlags`; the port takes `uint32_t&` so the caller's
+    /// `Buffer::scratch_flags` field can be passed directly.
+    void init_unicode_props(uint32_t& scratch_flags) {
+        const uint32_t u = glyph_id;
+
+        // The ASCII fast path: the category is known without a table lookup.
+        uint16_t props;
+        if (u < 128) {
+            props = uint16_t(unicode::GeneralCategory::ASCII[u].value);
+        } else {
+            const unicode::GeneralCategory gc = unicode::char_ext::general_category(u);
+            props = uint16_t(gc.value);
+            if (unicode::char_ext::is_default_ignorable(u)) {
+                props |= unicode_props_bits::IGNORABLE;
+                scratch_flags |= scratch_flags::HAS_DEFAULT_IGNORABLES;
+
+                switch (u) {
+                    case 0x200C: props |= unicode_props_bits::CF_ZWNJ; break;
+                    case 0x200D: props |= unicode_props_bits::CF_ZWJ; break;
+
+                    // Mongolian free variation selectors are hidden like
+                    // default-ignorables but must stay non-ignorable while
+                    // shaping, so they need their own bit.
+                    case 0x180B:
+                    case 0x180C:
+                    case 0x180D:
+                    case 0x180F:
+                        props |= unicode_props_bits::HIDDEN;
+                        break;
+
+                    // Tag characters need the same treatment.
+                    default:
+                        if (u >= 0xE0020 && u <= 0xE007F) {
+                            props |= unicode_props_bits::HIDDEN;
+                        } else if (u == 0x034F) {
+                            // CGJ must not be skipped during GSUB either.
+                            props |= unicode_props_bits::HIDDEN;
+                            scratch_flags |= scratch_flags::HAS_CGJ;
+                        }
+                        break;
+                }
+            }
+
+            if (gc.is_mark()) {
+                scratch_flags |= scratch_flags::HAS_CONTINUATIONS;
+                props |= unicode_props_bits::CONTINUATION;
+                props |= uint16_t(unicode::char_ext::modified_combining_class(u)) << 8;
+            }
+        }
+
+        set_unicode_props(props);
+    }
     /// Port of `set_modified_combining_class`.
     void set_modified_combining_class(uint8_t modified_class) {
         if (!is_unicode_mark()) return;

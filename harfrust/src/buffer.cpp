@@ -771,6 +771,13 @@ void Buffer::infos_set_glyph_flags(bool out_info, size_t start, size_t end,
     }
 }
 
+void Buffer::merge_grapheme_clusters(size_t start, size_t end) {
+    // `merge_clusters`, unless the level is MONOTONE_CHARACTERS, where a
+    // cluster is one character and marks do not join it.
+    if (cluster_level_ == 1 /* MONOTONE_CHARACTERS */) return;
+    merge_clusters(start, end);
+}
+
 void Buffer::merge_out_grapheme_clusters(size_t start, size_t end) {
     if (end - start < 2) return;
     if (!is_graphemes(cluster_level_from(cluster_level_))) {
