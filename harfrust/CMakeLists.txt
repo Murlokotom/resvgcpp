@@ -38,6 +38,7 @@ set(_harfrust_common_sources
   src/feature.cpp
   src/ot/lookup/coverage.cpp
   src/ot/layout.cpp
+  src/ot/mod.cpp
 )
 
 add_library(harfrust
