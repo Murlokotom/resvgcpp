@@ -54,6 +54,12 @@ enum class SubtableKind : uint8_t {
     PairPos2,
     /// GPOS lookup type 3: cursive attachment.
     CursivePos,
+    /// GPOS lookup type 4: mark-to-base attachment.
+    MarkBasePos,
+    /// GPOS lookup type 5: mark-to-ligature attachment.
+    MarkLigPos,
+    /// GPOS lookup type 6: mark-to-mark attachment.
+    MarkMarkPos,
 };
 
 /// Port of `gsub::SingleSubst1` (the format-1 mapping, applied as `+delta`).
@@ -215,6 +221,47 @@ struct CursivePos {
     std::vector<EntryExit> anchors;
 };
 
+/// Port of `gpos::Marks`: a mark array, one (class, anchor offset) record per
+/// mark. The anchor offsets are relative to the array's start.
+struct Marks {
+    std::span<const uint8_t> data;
+    uint32_t count = 0;
+};
+
+/// Port of `AnchorRows`: rows of anchor offsets, one column per mark class.
+struct AnchorRows {
+    std::span<const uint8_t> data;
+    /// Where the offsets start (after the row count).
+    size_t offsets_at = 0;
+    uint32_t rows = 0;
+    uint16_t columns = 0;
+};
+
+/// Port of `MarkBasePos1`. The subtable's own `coverage` is the *mark*
+/// coverage; the base coverage is separate.
+struct MarkBasePos {
+    Coverage base_coverage;
+    Marks marks;
+    AnchorRows bases;
+};
+
+/// Port of `MarkLigPos1`. `coverage` is the mark coverage here too.
+struct MarkLigPos {
+    Coverage ligature_coverage;
+    Marks marks;
+    /// The ligature array's bytes, and where its per-ligature offsets start.
+    std::span<const uint8_t> ligature_data;
+    size_t ligature_offsets_at = 0;
+    uint16_t mark_class_count = 0;
+};
+
+/// Port of `MarkMarkPos1`. `coverage` is mark1 (the attaching mark).
+struct MarkMarkPos {
+    Coverage mark2_coverage;
+    Marks marks1;
+    AnchorRows marks2;
+};
+
 /// Port of `SecondGlyph`: the result of finding the glyph after the current
 /// one, cached so a lookup's subtables share one search.
 struct SecondGlyph {
@@ -257,6 +304,12 @@ public:
     PairPos2 pair_pos2;
     /// CursivePos payload.
     CursivePos cursive_pos;
+    /// MarkBasePos payload.
+    MarkBasePos mark_base;
+    /// MarkLigPos payload.
+    MarkLigPos mark_lig;
+    /// MarkMarkPos payload.
+    MarkMarkPos mark_mark;
 
     /// Port of `coverage_index`.
     [[nodiscard]] std::optional<uint32_t> coverage_index(uint32_t glyph) const {
@@ -284,6 +337,11 @@ public:
     bool apply_pair_pos2(ApplyContext& ctx, SecondGlyph& second) const;
     /// Port of `CursivePos1::apply`.
     bool apply_cursive_pos(ApplyContext& ctx, uint32_t index) const;
+    /// Port of `MarkBasePos1::apply` / `MarkLigPos1::apply` /
+    /// `MarkMarkPos1::apply`.
+    bool apply_mark_base_pos(ApplyContext& ctx, uint32_t index) const;
+    bool apply_mark_lig_pos(ApplyContext& ctx, uint32_t index) const;
+    bool apply_mark_mark_pos(ApplyContext& ctx, uint32_t index) const;
 };
 
 /// Port of `CachedLookup`.

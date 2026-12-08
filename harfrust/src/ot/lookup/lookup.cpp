@@ -710,6 +710,166 @@ void reverse_cursive_minor_offset(Buffer& buffer, size_t start, Direction direct
     }
 }
 
+/// Port of `Marks::get`: the anchor and class of mark `index`.
+std::optional<std::pair<Anchor, size_t>> marks_get(const Marks& marks, size_t index) {
+    if (index >= marks.count) return std::nullopt;
+    const size_t pos = 2 + index * 4;  // count(2) + class(2) + offset(2)
+    const auto cls = Uints::at(marks.data, pos, 1, 2);
+    const auto off = Uints::at(marks.data, pos + 2, 1, 2);
+    if (!cls.has_value() || !off.has_value()) return std::nullopt;
+    const size_t at = off->get(0).value();
+    if (at >= marks.data.size()) return std::nullopt;
+    const auto a = resolve_anchor(marks.data, at);
+    if (!a.has_value()) return std::nullopt;
+    return std::make_pair(*a, size_t(cls->get(0).value()));
+}
+
+/// Port of `AnchorRows::read`: rows after a count, `columns` offsets each.
+AnchorRows anchor_rows_read(std::span<const uint8_t> data, size_t count_width,
+                            uint16_t columns, size_t width) {
+    AnchorRows rows;
+    const auto count = Uints::at(data, 0, 1, count_width);
+    if (!count.has_value()) return rows;
+    rows.data = data;
+    rows.rows = count->get(0).value();
+    rows.columns = columns;
+    rows.offsets_at = count_width;
+    (void)width;
+    return rows;
+}
+
+/// Port of `AnchorRows::get`: the anchor in `row` for mark class `column`.
+std::optional<Anchor> anchor_rows_get(const AnchorRows& rows, size_t row, size_t column) {
+    if (row >= rows.rows || column >= rows.columns) return std::nullopt;
+    const size_t index = row * rows.columns + column;
+    const auto off = Uints::at(rows.data, rows.offsets_at + index * 2, 1, 2);
+    if (!off.has_value()) return std::nullopt;
+    const size_t at = off->get(0).value();
+    if (at == 0 || at >= rows.data.size()) return std::nullopt;
+    return resolve_anchor(rows.data, at);
+}
+
+/// Reads a GPOS MarkBasePos subtable at the start of `data`.
+///
+/// Port of `MarkBasePosFormat1`: format, mark coverage, base coverage,
+/// mark class count, mark array offset, base array offset.
+bool read_mark_base_pos(std::span<const uint8_t> data, CachedSubtable& out) {
+    const auto format = Uints::at(data, 0, 1, 2);
+    if (!format.has_value() || format->get(0).value() != 1) return false;
+
+    const auto mark_cov = Uints::at(data, 2, 1, 2);
+    const auto base_cov = Uints::at(data, 4, 1, 2);
+    const auto class_count = Uints::at(data, 6, 1, 2);
+    const auto mark_array = Uints::at(data, 8, 1, 2);
+    const auto base_array = Uints::at(data, 10, 1, 2);
+    if (!mark_cov.has_value() || !base_cov.has_value() || !class_count.has_value() ||
+        !mark_array.has_value() || !base_array.has_value()) {
+        return false;
+    }
+
+    const size_t mark_cov_at = mark_cov->get(0).value();
+    const size_t base_cov_at = base_cov->get(0).value();
+    const size_t marks_at = mark_array->get(0).value();
+    const size_t bases_at = base_array->get(0).value();
+    if (mark_cov_at >= data.size() || base_cov_at >= data.size() || marks_at >= data.size() ||
+        bases_at >= data.size()) {
+        return false;
+    }
+
+    out.kind = SubtableKind::MarkBasePos;
+    out.coverage = Coverage::new_(data.subspan(mark_cov_at));
+    if (out.coverage.is_none()) return false;
+    out.mark_base.base_coverage = Coverage::new_(data.subspan(base_cov_at));
+
+    const auto marks_data = data.subspan(marks_at);
+    if (const auto count = Uints::at(marks_data, 0, 1, 2); count.has_value()) {
+        out.mark_base.marks.data = marks_data;
+        out.mark_base.marks.count = count->get(0).value();
+    }
+    out.mark_base.bases =
+        anchor_rows_read(data.subspan(bases_at), 2, uint16_t(class_count->get(0).value()), 2);
+    return true;
+}
+
+/// Reads a GPOS MarkLigPos subtable at the start of `data`.
+bool read_mark_lig_pos(std::span<const uint8_t> data, CachedSubtable& out) {
+    const auto format = Uints::at(data, 0, 1, 2);
+    if (!format.has_value() || format->get(0).value() != 1) return false;
+
+    const auto mark_cov = Uints::at(data, 2, 1, 2);
+    const auto lig_cov = Uints::at(data, 4, 1, 2);
+    const auto class_count = Uints::at(data, 6, 1, 2);
+    const auto mark_array = Uints::at(data, 8, 1, 2);
+    const auto lig_array = Uints::at(data, 10, 1, 2);
+    if (!mark_cov.has_value() || !lig_cov.has_value() || !class_count.has_value() ||
+        !mark_array.has_value() || !lig_array.has_value()) {
+        return false;
+    }
+
+    const size_t mark_cov_at = mark_cov->get(0).value();
+    const size_t lig_cov_at = lig_cov->get(0).value();
+    const size_t marks_at = mark_array->get(0).value();
+    const size_t ligs_at = lig_array->get(0).value();
+    if (mark_cov_at >= data.size() || lig_cov_at >= data.size() || marks_at >= data.size() ||
+        ligs_at >= data.size()) {
+        return false;
+    }
+
+    out.kind = SubtableKind::MarkLigPos;
+    out.coverage = Coverage::new_(data.subspan(mark_cov_at));
+    if (out.coverage.is_none()) return false;
+    out.mark_lig.ligature_coverage = Coverage::new_(data.subspan(lig_cov_at));
+    out.mark_lig.mark_class_count = uint16_t(class_count->get(0).value());
+
+    const auto marks_data = data.subspan(marks_at);
+    if (const auto count = Uints::at(marks_data, 0, 1, 2); count.has_value()) {
+        out.mark_lig.marks.data = marks_data;
+        out.mark_lig.marks.count = count->get(0).value();
+    }
+    out.mark_lig.ligature_data = data.subspan(ligs_at);
+    out.mark_lig.ligature_offsets_at = 2;
+    return true;
+}
+
+/// Reads a GPOS MarkMarkPos subtable at the start of `data`.
+bool read_mark_mark_pos(std::span<const uint8_t> data, CachedSubtable& out) {
+    const auto format = Uints::at(data, 0, 1, 2);
+    if (!format.has_value() || format->get(0).value() != 1) return false;
+
+    const auto mark1_cov = Uints::at(data, 2, 1, 2);
+    const auto mark2_cov = Uints::at(data, 4, 1, 2);
+    const auto class_count = Uints::at(data, 6, 1, 2);
+    const auto mark1_array = Uints::at(data, 8, 1, 2);
+    const auto mark2_array = Uints::at(data, 10, 1, 2);
+    if (!mark1_cov.has_value() || !mark2_cov.has_value() || !class_count.has_value() ||
+        !mark1_array.has_value() || !mark2_array.has_value()) {
+        return false;
+    }
+
+    const size_t m1_at = mark1_cov->get(0).value();
+    const size_t m2_at = mark2_cov->get(0).value();
+    const size_t arr1_at = mark1_array->get(0).value();
+    const size_t arr2_at = mark2_array->get(0).value();
+    if (m1_at >= data.size() || m2_at >= data.size() || arr1_at >= data.size() ||
+        arr2_at >= data.size()) {
+        return false;
+    }
+
+    out.kind = SubtableKind::MarkMarkPos;
+    out.coverage = Coverage::new_(data.subspan(m1_at));
+    if (out.coverage.is_none()) return false;
+    out.mark_mark.mark2_coverage = Coverage::new_(data.subspan(m2_at));
+
+    const auto marks1_data = data.subspan(arr1_at);
+    if (const auto count = Uints::at(marks1_data, 0, 1, 2); count.has_value()) {
+        out.mark_mark.marks1.data = marks1_data;
+        out.mark_mark.marks1.count = count->get(0).value();
+    }
+    out.mark_mark.marks2 =
+        anchor_rows_read(data.subspan(arr2_at), 2, uint16_t(class_count->get(0).value()), 2);
+    return true;
+}
+
 /// Fills `out.digest` from the subtable's coverage, as `finish` does.
 void fill_digest_from_coverage(CachedSubtable& out) {
     for (uint16_t glyph : out.coverage.glyphs) out.digest.add(glyph);
@@ -757,6 +917,12 @@ bool CachedSubtable::apply(ApplyContext& ctx, uint32_t index) const {
             return false;
         case SubtableKind::CursivePos:
             return apply_cursive_pos(ctx, index);
+        case SubtableKind::MarkBasePos:
+            return apply_mark_base_pos(ctx, index);
+        case SubtableKind::MarkLigPos:
+            return apply_mark_lig_pos(ctx, index);
+        case SubtableKind::MarkMarkPos:
+            return apply_mark_mark_pos(ctx, index);
     }
     return false;
 }
@@ -1183,6 +1349,255 @@ bool CachedSubtable::apply_cursive_pos(ApplyContext& ctx, uint32_t index) const 
     return true;
 }
 
+/// Port of `accept_base`: whether the glyph at `idx` may be a mark's base.
+bool accept_base(const Buffer& buffer, size_t idx) {
+    const auto& infos = buffer.glyph_infos();
+    if (idx >= infos.size()) return false;
+    const GlyphInfo& info = infos[idx];
+    if (!info.multiplied() || info.lig_comp() == 0 || idx == 0) return true;
+    const GlyphInfo& prev = infos[idx - 1];
+    return prev.is_mark() || !prev.multiplied() || info.lig_id() != prev.lig_id() ||
+           info.lig_comp() != uint8_t(prev.lig_comp() + 1);
+}
+
+/// Port of `accept_ligature`.
+bool accept_ligature(const Buffer& buffer, size_t idx) {
+    const auto& infos = buffer.glyph_infos();
+    if (idx >= infos.size()) return false;
+    const GlyphInfo& info = infos[idx];
+    return !info.multiplied() || info.lig_comp() == 0;
+}
+
+/// Port of `cross_offset`: the cross-direction offset of the glyph at `index`,
+/// summed along its attachment chain.
+std::optional<int32_t> cross_offset(const Buffer& buffer, size_t start, bool reversed) {
+    const auto& pos = buffer.glyph_positions();
+    const Direction direction = buffer.direction();
+    if (start >= pos.size() || start >= buffer.len()) return std::nullopt;
+    const auto cross = [direction](const GlyphPosition& p) {
+        return is_horizontal(direction) ? p.y_offset : p.x_offset;
+    };
+    size_t index = start;
+    int32_t offset = cross(pos[index]);
+    // An acyclic chain has at most len - 1 links. Cursive lookups with
+    // different flags can form a cycle, so bound the walk by the glyph count,
+    // as HarfBuzz does.
+    for (size_t step = 1; step < buffer.len(); ++step) {
+        const GlyphPosition& this_pos = pos[index];
+        if ((this_pos.get_attach_type() & attach_type::CURSIVE) == 0 ||
+            this_pos.get_attach_chain() == 0) {
+            break;
+        }
+        const int64_t chain = this_pos.get_attach_chain();
+        const int64_t next = int64_t(index) + (reversed ? -chain : chain);
+        if (next < 0 || size_t(next) >= pos.size()) break;
+        index = size_t(next);
+        offset = saturating_add(offset, cross(pos[index]));
+    }
+    return offset;
+}
+
+/// Port of `attach_mark`: records that the current glyph is a mark attached to
+/// `base_pos`, with the two anchors' relative offset.
+bool attach_mark(ApplyContext& ctx, const Anchor& base_anchor, const Anchor& mark_anchor,
+                 size_t base_pos) {
+    const int32_t x_offset = ctx.scale_x(base_anchor.x - mark_anchor.x);
+    const int32_t y_offset = ctx.scale_y(base_anchor.y - mark_anchor.y);
+    // Resolve the base first so a bad index leaves the buffer untouched.
+    const auto base_offset = cross_offset(*ctx.buffer, base_pos, false);
+    if (!base_offset.has_value()) return false;
+
+    ctx.buffer->unsafe_to_break(base_pos, ctx.buffer->idx() + 1);
+    const bool horizontal = is_horizontal(ctx.buffer->direction());
+    const size_t idx = ctx.buffer->idx();
+
+    auto& positions = ctx.buffer->glyph_positions_mut();
+    if (idx >= positions.size()) return false;
+    GlyphPosition& pos = positions[idx];
+
+    // A distance that doesn't fit the chain field leaves the mark unattached,
+    // as in HarfBuzz.
+    const int64_t chain = int64_t(base_pos) - int64_t(idx);
+    if (chain < INT16_MIN || chain > INT16_MAX) {
+        pos.set_attach_chain(0);
+        ctx.buffer->set_idx(ctx.buffer->idx() + 1);
+        return true;
+    }
+
+    pos.x_offset = x_offset;
+    pos.y_offset = y_offset;
+    if (horizontal) {
+        pos.y_offset = saturating_add(pos.y_offset, *base_offset);
+    } else {
+        pos.x_offset = saturating_add(pos.x_offset, *base_offset);
+    }
+    pos.set_attach_type(attach_type::MARK);
+    pos.set_attach_chain(int16_t(chain));
+    ctx.buffer->or_scratch_flags(Buffer::SCRATCH_FLAG_HAS_GPOS_ATTACHMENT);
+    ctx.buffer->set_idx(ctx.buffer->idx() + 1);
+    return true;
+}
+
+/// Port of `find_mark_base`: searches back from the current glyph for the base
+/// a mark attaches to, remembering the result for the marks that follow.
+std::optional<size_t> find_mark_base(ApplyContext& ctx, bool (*accept)(const Buffer&, size_t),
+                                     const Coverage& coverage) {
+    if (ctx.last_base_until > ctx.buffer->idx()) {
+        ctx.last_base_until = 0;
+        ctx.last_base = -1;
+    }
+    const size_t last_base_until = ctx.last_base_until;
+    int32_t last_base = ctx.last_base;
+
+    SkippingIterator iter(ctx, false, MatchFn{});
+    iter.set_lookup_props(uint32_t(lookup_flags::IGNORE_MARKS));
+    size_t j = iter.buffer.idx();
+    bool found = true;
+    while (j > last_base_until) {
+        MatchResult matched = iter.match_at(j - 1, 0);
+        // https://github.com/harfbuzz/harfbuzz/issues/4124
+        if (matched == MatchResult::Match && !accept(iter.buffer, j - 1)) {
+            const auto& infos = iter.buffer.glyph_infos();
+            if (j - 1 >= infos.size() || !coverage.covers(infos[j - 1].glyph_id)) {
+                matched = MatchResult::Skip;
+            }
+        }
+        if (matched != MatchResult::Skip) {
+            last_base = (matched == MatchResult::Match) ? int32_t(j) - 1 : -1;
+            found = (matched == MatchResult::Match);
+            break;
+        }
+        if (j == 0) break;
+        j -= 1;
+    }
+    // The loop can end without a break when `j` reaches `last_base_until`.
+    if (j <= last_base_until) found = false;
+
+    // Charge the glyphs searched, as HarfBuzz does.
+    const size_t searched = size_t(iter.buffer.idx()) - j;
+    iter.buffer.charge_ops(searched);
+
+    ctx.last_base = last_base;
+    ctx.last_base_until = uint32_t(iter.buffer.idx());
+
+    if (!found || last_base < 0) return std::nullopt;
+    return size_t(last_base);
+}
+
+bool CachedSubtable::apply_mark_base_pos(ApplyContext& ctx, uint32_t index) const {
+    const size_t mark_index = index;
+    const auto base_pos = find_mark_base(ctx, accept_base, mark_base.base_coverage);
+    if (!base_pos.has_value()) return false;
+
+    const auto& infos = ctx.buffer->glyph_infos();
+    if (*base_pos >= infos.size()) return false;
+    const uint32_t base = infos[*base_pos].glyph_id;
+    const auto base_index = mark_base.base_coverage.get(base);
+    if (!base_index.has_value()) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(*base_pos, ctx.buffer->idx() + 1);
+        return false;
+    }
+    const auto mark = marks_get(mark_base.marks, mark_index);
+    if (!mark.has_value()) return false;
+    const auto base_anchor =
+        anchor_rows_get(mark_base.bases, *base_index, mark->second);
+    if (!base_anchor.has_value()) return false;
+    return attach_mark(ctx, *base_anchor, mark->first, *base_pos);
+}
+
+bool CachedSubtable::apply_mark_lig_pos(ApplyContext& ctx, uint32_t index) const {
+    const size_t mark_index = index;
+    const auto lig_pos = find_mark_base(ctx, accept_ligature, mark_lig.ligature_coverage);
+    if (!lig_pos.has_value()) return false;
+
+    const auto& infos = ctx.buffer->glyph_infos();
+    if (*lig_pos >= infos.size()) return false;
+    const GlyphInfo lig_info = infos[*lig_pos];
+    const uint8_t lig_id = lig_info.lig_id();
+    const auto lig_index = mark_lig.ligature_coverage.get(lig_info.glyph_id);
+    if (!lig_index.has_value()) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(*lig_pos, ctx.buffer->idx() + 1);
+        return false;
+    }
+
+    // The ligature array's offset for this ligature, then its component rows.
+    const auto lig_offset =
+        Uints::at(mark_lig.ligature_data, mark_lig.ligature_offsets_at + *lig_index * 2, 1, 2);
+    if (!lig_offset.has_value()) return false;
+    const size_t at = lig_offset->get(0).value();
+    if (at == 0 || at >= mark_lig.ligature_data.size()) return false;
+
+    AnchorRows components = anchor_rows_read(mark_lig.ligature_data.subspan(at), 2,
+                                             mark_lig.mark_class_count, 2);
+    const uint32_t comp_count = components.rows;
+    if (comp_count == 0) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(*lig_pos, ctx.buffer->idx() + 1);
+        return false;
+    }
+
+    // A mark from the same ligature attaches to its own component; otherwise
+    // to the last one.
+    const GlyphInfo* cur = ctx.buffer->cur(0);
+    if (!cur) return false;
+    const uint8_t mark_id = cur->lig_id();
+    const uint32_t mark_comp = cur->lig_comp();
+    const uint32_t comp_index =
+        (lig_id != 0 && lig_id == mark_id && mark_comp > 0)
+            ? (std::min(mark_comp, comp_count) - 1)
+            : (comp_count - 1);
+
+    const auto mark = marks_get(mark_lig.marks, mark_index);
+    if (!mark.has_value()) return false;
+    const auto base_anchor = anchor_rows_get(components, comp_index, mark->second);
+    if (!base_anchor.has_value()) return false;
+    return attach_mark(ctx, *base_anchor, mark->first, *lig_pos);
+}
+
+bool CachedSubtable::apply_mark_mark_pos(ApplyContext& ctx, uint32_t index) const {
+    const size_t mark1_index = index;
+    // Search back for a mark, stopping at the first glyph that isn't one.
+    const uint32_t saved_props = ctx.lookup_props;
+    SkippingIterator iter(ctx, false, MatchFn{});
+    iter.reset_fast(iter.buffer.idx());
+    iter.set_lookup_props(saved_props & ~uint32_t(lookup_flags::IGNORE_FLAGS));
+    size_t unsafe_from = 0;
+    if (!iter.prev(&unsafe_from)) {
+        iter.buffer.unsafe_to_concat_from_outbuffer(unsafe_from, iter.buffer.idx() + 1);
+        return false;
+    }
+    const size_t mark2_pos = iter.index();
+    const auto& infos = ctx.buffer->glyph_infos();
+    if (mark2_pos >= infos.size()) return false;
+    const GlyphInfo mark2 = infos[mark2_pos];
+    if (!mark2.is_mark()) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(mark2_pos, ctx.buffer->idx() + 1);
+        return false;
+    }
+    const GlyphInfo* cur = ctx.buffer->cur(0);
+    if (!cur) return false;
+    const uint8_t id1 = cur->lig_id();
+    const uint8_t comp1 = cur->lig_comp();
+    const uint8_t id2 = mark2.lig_id();
+    const uint8_t comp2 = mark2.lig_comp();
+    const bool matches = (id1 == id2)
+                             // Marks of the same base, or of the same ligature
+                             // component.
+                             ? (id1 == 0 || comp1 == comp2)
+                             // One of the marks may itself be a ligature.
+                             : ((id1 > 0 && comp1 == 0) || (id2 > 0 && comp2 == 0));
+    if (!matches) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(mark2_pos, ctx.buffer->idx() + 1);
+        return false;
+    }
+    const auto mark2_index = mark_mark.mark2_coverage.get(mark2.glyph_id);
+    if (!mark2_index.has_value()) return false;
+    const auto mark = marks_get(mark_mark.marks1, mark1_index);
+    if (!mark.has_value()) return false;
+    const auto mark2_anchor = anchor_rows_get(mark_mark.marks2, *mark2_index, mark->second);
+    if (!mark2_anchor.has_value()) return false;
+    return attach_mark(ctx, *mark2_anchor, mark->first, mark2_pos);
+}
+
 bool CachedSubtable::apply_pair_pos2(ApplyContext& ctx, SecondGlyph& second) const {
     const GlyphInfo* cur = ctx.buffer->cur(0);
     if (!cur) return false;
@@ -1277,6 +1692,9 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             if (!is_subst && real_type == 1) ok = read_single_pos(inner, subtable);
             if (!is_subst && real_type == 2) ok = read_pair_pos(inner, subtable);
             if (!is_subst && real_type == 3) ok = read_cursive_pos(inner, subtable);
+            if (!is_subst && real_type == 4) ok = read_mark_base_pos(inner, subtable);
+            if (!is_subst && real_type == 5) ok = read_mark_lig_pos(inner, subtable);
+            if (!is_subst && real_type == 6) ok = read_mark_mark_pos(inner, subtable);
         } else if (is_subst && lookup->lookup_type == 1) {
             ok = read_single_subst(data, subtable);
         } else if (is_subst && lookup->lookup_type == 2) {
@@ -1293,6 +1711,12 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             ok = read_pair_pos(data, subtable);
         } else if (!is_subst && lookup->lookup_type == 3) {
             ok = read_cursive_pos(data, subtable);
+        } else if (!is_subst && lookup->lookup_type == 4) {
+            ok = read_mark_base_pos(data, subtable);
+        } else if (!is_subst && lookup->lookup_type == 5) {
+            ok = read_mark_lig_pos(data, subtable);
+        } else if (!is_subst && lookup->lookup_type == 6) {
+            ok = read_mark_mark_pos(data, subtable);
         }
 
         if (!ok) continue;
