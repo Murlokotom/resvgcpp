@@ -10,6 +10,7 @@
 #include <cstdlib>
 
 #include "ot/passes.hpp"
+#include "ot/shaper/mod.hpp"
 #include "plan.hpp"
 #include "shaper_font.hpp"
 
@@ -38,6 +39,19 @@ void set_glyph_props(const OtData* ot, Buffer& buffer) {
     }
 }
 
+/// Port of the pause call in `apply_layout_table`: `None` fails the buffer, and
+/// `Some(true)` means the pause may have changed the glyphs, so the digest is
+/// refreshed. `Some(false)` skips the update, as upstream does.
+void run_pause(void* pause_func, const ShapePlan& plan, const ShaperFont& font, Buffer& buffer) {
+    auto fn = reinterpret_cast<PauseFn>(pause_func);
+    const std::optional<bool> changed = fn(plan, font, buffer);
+    if (!changed.has_value()) {
+        buffer.index_failed();
+        return;
+    }
+    if (*changed) buffer.update_digest();
+}
+
 } // namespace
 
 void substitute_start(const ShaperFont& font, Buffer& buffer) {
@@ -64,12 +78,7 @@ void apply_layout_table(const ShapePlan& plan, const ShaperFont& font, Buffer& b
              ++stage_index) {
             const auto& stage = plan.ot_map.stages(ot::LayoutTableKind::Gsub)[stage_index];
             if (stage.pause_func != nullptr) {
-                // The pause hook takes the plan, the font and the buffer; the
-                // port's hook type is a plain function pointer with that shape.
-                auto fn = reinterpret_cast<bool (*)(const ShapePlan&, const ShaperFont&, Buffer&)>(
-                    stage.pause_func);
-                if (!fn(plan, font, buffer)) buffer.index_failed();
-                buffer.update_digest();
+                run_pause(stage.pause_func, plan, font, buffer);
             }
         }
         return;
@@ -101,10 +110,7 @@ void apply_layout_table(const ShapePlan& plan, const ShaperFont& font, Buffer& b
 
         const auto& stage = plan.ot_map.stages(ot::LayoutTableKind::Gsub)[stage_index];
         if (stage.pause_func != nullptr) {
-            auto fn = reinterpret_cast<bool (*)(const ShapePlan&, const ShaperFont&, Buffer&)>(
-                stage.pause_func);
-            if (!fn(plan, font, buffer)) buffer.index_failed();
-            buffer.update_digest();
+            run_pause(stage.pause_func, plan, font, buffer);
         }
     }
 }
@@ -150,10 +156,7 @@ void position(const ShapePlan& plan, const ShaperFont& font, Buffer& buffer) {
 
         const auto& stage = plan.ot_map.stages(ot::LayoutTableKind::Gpos)[stage_index];
         if (stage.pause_func != nullptr) {
-            auto fn = reinterpret_cast<bool (*)(const ShapePlan&, const ShaperFont&, Buffer&)>(
-                stage.pause_func);
-            if (!fn(plan, font, buffer)) buffer.index_failed();
-            buffer.update_digest();
+            run_pause(stage.pause_func, plan, font, buffer);
         }
     }
 }

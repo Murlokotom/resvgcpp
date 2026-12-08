@@ -10,9 +10,11 @@
 #pragma once
 
 #include <optional>
+#include <utility>
 
 #include "buffer.hpp"
 #include "ot/shaper/mod.hpp"
+#include "plan.hpp"
 #include "shaper_font.hpp"
 #include "unicode/mod.hpp"
 
@@ -21,14 +23,18 @@ namespace harfrust::normalize {
 using ot::MAX_COMBINING_MARKS;
 using ot::NormalizationMode;
 
-/// Port of `NormalizeContext`: the shaper's hooks plus the font and buffer.
+/// Port of `NormalizeContext`: the plan, the buffer, the font and the two
+/// normalisation hooks the shaper may override.
 ///
-/// Rust threads this through every helper so the hooks can reach the plan. The
-/// port has no plan yet, so the hooks take what they need directly and this
-/// struct carries only the buffer and font.
+/// Rust stores the hooks in the context (`decompose`/`compose`, taken from
+/// `plan.shaper` and defaulting to the Unicode ones). The port does the same,
+/// so an Indic `decompose` really is what runs, rather than the Unicode one.
 struct NormalizeContext {
+    const ShapePlan* plan = nullptr;
     Buffer* buffer = nullptr;
     const ShaperFont* font = nullptr;
+    ot::DecomposeFn decompose = nullptr;
+    ot::ComposeFn compose = nullptr;
 
     /// Port of `nominal_glyph`.
     [[nodiscard]] std::optional<uint32_t> nominal_glyph(uint32_t codepoint) const {
@@ -43,19 +49,19 @@ struct NormalizeContext {
     }
 };
 
-/// Port of `decompose_unicode`.
-[[nodiscard]] std::optional<std::pair<uint32_t, uint32_t>> decompose_unicode(uint32_t ab);
+/// Port of `decompose_unicode`: the default `decompose`.
+[[nodiscard]] std::optional<std::pair<uint32_t, uint32_t>> decompose_unicode(
+    const NormalizeContext& ctx, uint32_t ab);
 
-/// Port of `compose_unicode`.
-[[nodiscard]] std::optional<uint32_t> compose_unicode(uint32_t a, uint32_t b);
+/// Port of `compose_unicode`: the default `compose`.
+[[nodiscard]] std::optional<uint32_t> compose_unicode(const NormalizeContext& ctx, uint32_t a,
+                                                      uint32_t b);
 
 /// Port of `normalize`.
 ///
-/// `mode` is the shaper's `normalization_preference` already resolved (Rust
-/// resolves `Auto` inside); `has_gpos_mark` is the plan field `Auto` reads;
-/// `reorder_marks` is the shaper's hook, run over each mark run that was sorted.
-[[nodiscard]] std::optional<bool> normalize(
-    Buffer& buffer, const ShaperFont& font, NormalizationMode mode, bool has_gpos_mark,
-    void (*reorder_marks)(Buffer&, size_t, size_t));
+/// Everything the hooks read comes from `plan`: the mode, `has_gpos_mark` (which
+/// `Auto` reads) and the shaper's own `decompose`/`compose`/`reorder_marks`.
+[[nodiscard]] std::optional<bool> normalize(const ShapePlan& plan, Buffer& buffer,
+                                            const ShaperFont& font);
 
 } // namespace harfrust::normalize

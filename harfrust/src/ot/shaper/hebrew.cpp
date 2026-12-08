@@ -5,7 +5,9 @@
 #include <optional>
 
 #include "buffer_glyph.hpp"
+#include "normalize.hpp"
 #include "ot/shaper/mod.hpp"
+#include "plan.hpp"
 #include "unicode/mod.hpp"
 
 namespace harfrust::ot {
@@ -98,15 +100,15 @@ void reorder_marks_hebrew(Buffer& buffer, size_t start, size_t end) {
 
 /// Port of `compose`.
 ///
-/// The port exposes it as a free function because `NormalizeContext` (which
-/// Rust passes in) needs the plan; the only field it reads is
-/// `plan.has_gpos_mark`, so it takes that instead. When normalisation is ported,
-/// `shape()` passes `plan.has_gpos_mark` here.
-std::optional<uint32_t> hebrew_compose(uint32_t a, uint32_t b, bool has_gpos_mark) {
+/// The only plan field it reads is `has_gpos_mark`, which
+/// `NormalizeContext::plan` carries, so the context is threaded through
+/// unchanged and read here.
+std::optional<uint32_t> hebrew_compose(const normalize::NormalizeContext& ctx, uint32_t a,
+                                       uint32_t b) {
     // Hebrew presentation-form shaping.
     // https://bugzilla.mozilla.org/show_bug.cgi?id=728866
     if (const auto composed = unicode::compose(a, b)) return composed;
-    if (has_gpos_mark) return std::nullopt;
+    if (ctx.plan->has_gpos_mark) return std::nullopt;
 
     // Special-case Hebrew presentation forms that are excluded from standard
     // normalization, but wanted for old fonts.
@@ -156,6 +158,7 @@ const OtShaper HEBREW_SHAPER{
     .preprocess_text = nullptr,
     .postprocess_glyphs = nullptr,
     .normalization_preference = NormalizationMode::Auto,
+    .compose = hebrew_compose,
     .setup_masks = nullptr,
     .gpos_tag = tag_from_bytes('h', 'e', 'b', 'r'),
     .reorder_marks = reorder_marks_hebrew_impl,

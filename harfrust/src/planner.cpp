@@ -208,6 +208,9 @@ ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
     plan.language = language;
     plan.shaper = shaper;
     plan.user_features = features;
+
+    // Port of `if let Some(func) = self.shaper.create_data { plan.data = Some(func(&plan)) }`.
+    if (shaper->create_data != nullptr) plan.data = shaper->create_data(plan);
     return plan;
 }
 

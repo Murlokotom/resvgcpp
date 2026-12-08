@@ -39,7 +39,7 @@ void skip_char(Buffer& buffer) { buffer.skip_glyph(); }
 /// Port of `decompose`: returns 0 when it did not decompose, else the number of
 /// resulting characters.
 uint32_t decompose(const NormalizeContext& ctx, bool shortest, uint32_t ab) {
-    const auto decomposed = decompose_unicode(ab);
+    const auto decomposed = ctx.decompose(ctx, ab);
     if (!decomposed.has_value()) return 0;
     const uint32_t a = decomposed->first;
     const uint32_t b = decomposed->second;
@@ -213,32 +213,35 @@ bool compare_combining_class(const GlyphInfo& a, const GlyphInfo& b) {
 
 } // namespace
 
-std::optional<std::pair<uint32_t, uint32_t>> decompose_unicode(uint32_t ab) {
+std::optional<std::pair<uint32_t, uint32_t>> decompose_unicode(const NormalizeContext& /*ctx*/,
+                                                               uint32_t ab) {
     const auto decomposed = unicode::decompose(ab);
     if (!decomposed.has_value()) return std::nullopt;
     if (!decomposed->is_pair) return std::make_pair(decomposed->value, 0u);
     return std::make_pair(decomposed->value, decomposed->second);
 }
 
-std::optional<uint32_t> compose_unicode(uint32_t a, uint32_t b) {
+std::optional<uint32_t> compose_unicode(const NormalizeContext& /*ctx*/, uint32_t a, uint32_t b) {
     return unicode::compose(a, b);
 }
 
-std::optional<bool> normalize(Buffer& buffer, const ShaperFont& font, NormalizationMode mode,
-                              bool has_gpos_mark,
-                              void (*reorder_marks)(Buffer&, size_t, size_t)) {
+std::optional<bool> normalize(const ShapePlan& plan, Buffer& buffer, const ShaperFont& font) {
     if (buffer.is_empty()) return true;
 
+    NormalizationMode mode = plan.shaper->normalization_preference;
     if (mode == NormalizationMode::Auto) {
         // Both arms upstream end up at ComposedDiacritics; the distinction is
         // kept because a comment there records the alternative that was tried.
-        (void)has_gpos_mark;
+        (void)plan.has_gpos_mark;
         mode = NormalizationMode::ComposedDiacritics;
     }
 
     NormalizeContext ctx;
+    ctx.plan = &plan;
     ctx.buffer = &buffer;
     ctx.font = &font;
+    ctx.decompose = plan.shaper->decompose != nullptr ? plan.shaper->decompose : decompose_unicode;
+    ctx.compose = plan.shaper->compose != nullptr ? plan.shaper->compose : compose_unicode;
 
     const bool always_short_circuit = mode == NormalizationMode::None;
     const bool might_short_circuit =
@@ -329,7 +332,9 @@ std::optional<bool> normalize(Buffer& buffer, const ShaperFont& font, Normalizat
             // O(n^2), so only for a short sequence.
             if (end - i <= MAX_COMBINING_MARKS) {
                 buffer.sort(i, end, compare_combining_class);
-                if (reorder_marks != nullptr) reorder_marks(buffer, i, end);
+                if (plan.shaper->reorder_marks != nullptr) {
+                    plan.shaper->reorder_marks(buffer, i, end);
+                }
             }
 
             i = end + 1;
@@ -376,7 +381,7 @@ std::optional<bool> normalize(Buffer& buffer, const ShaperFont& font, Normalizat
                 const auto& out = buffer.out_info();
                 std::optional<uint32_t> composed;
                 if (starter < out.size()) {
-                    composed = compose_unicode(out[starter].glyph_id, cur->glyph_id);
+                    composed = ctx.compose(ctx, out[starter].glyph_id, cur->glyph_id);
                 }
                 if (composed.has_value()) {
                     if (const auto glyph_id = ctx.nominal_glyph(*composed);

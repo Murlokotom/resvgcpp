@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 
@@ -23,6 +24,14 @@
 #include "script.hpp"
 #include "shaper_font.hpp"
 #include "tag.hpp"
+
+namespace harfrust {
+struct ShapePlan;
+}
+
+namespace harfrust::normalize {
+struct NormalizeContext;
+}
 
 namespace harfrust::ot {
 
@@ -52,12 +61,8 @@ inline constexpr size_t MAX_COMBINING_MARKS = 32;
 /// `GlyphInfo`, like its other buffer variables.
 /// (Declared in `buffer_glyph.hpp`.)
 
-/// Port of the shaper's two function-pointer types.
+/// Port of the shaper's function-pointer types.
 ///
-/// C++ deviation: Rust threads a `NormalizeContext` through them, which would
-/// need `ShapePlan` and `ShaperFont` — types the port has not built yet. The
-/// hooks the port actually implements take the buffer; the plan-dependent ones
-/// arrive with `shape()`.
 /// Port of `collect_features` / `override_features`: the hooks that add
 /// features to a plan's map.
 ///
@@ -67,9 +72,22 @@ inline constexpr size_t MAX_COMBINING_MARKS = 32;
 /// interface — would not match Rust, where the hook is `fn(&mut ShapePlanner)`.
 using CollectFeaturesFn = void (*)(void* planner);
 
+/// Port of `create_data`: called at the end of plan building, and whatever it
+/// returns is what `plan.data()` sees later.
+using CreateDataFn = std::shared_ptr<void> (*)(const ShapePlan& plan);
+
+/// Port of `DecomposeFn` / `ComposeFn`. Rust passes the `NormalizeContext`,
+/// which carries the plan and the buffer; the port does the same, so the types
+/// live here while `NormalizeContext` itself lives in `normalize.hpp` (which
+/// includes this header).
+using DecomposeFn = std::optional<std::pair<uint32_t, uint32_t>> (*)(const normalize::NormalizeContext&,
+                                                                   uint32_t ab);
+using ComposeFn = std::optional<uint32_t> (*)(const normalize::NormalizeContext&, uint32_t a,
+                                              uint32_t b);
+
 using PreprocessTextFn = std::optional<bool> (*)(Buffer& buffer);
 using PostprocessGlyphsFn = void (*)(Buffer& buffer);
-using SetupMasksFn = void (*)(Buffer& buffer);
+using SetupMasksFn = void (*)(const ShapePlan& plan, Buffer& buffer);
 using ReorderMarksFn = void (*)(Buffer& buffer, size_t start, size_t end);
 
 /// Port of `OtShaper`.
@@ -82,14 +100,18 @@ struct OtShaper {
     CollectFeaturesFn collect_features = nullptr;
     /// Port of `override_features`.
     CollectFeaturesFn override_features = nullptr;
-    /// Rust `create_data`: None; the port has no plan data yet.
+    /// Port of `create_data`.
+    CreateDataFn create_data = nullptr;
     /// Port of `preprocess_text`.
     PreprocessTextFn preprocess_text = nullptr;
     /// Port of `postprocess_glyphs`.
     PostprocessGlyphsFn postprocess_glyphs = nullptr;
     /// Port of `normalization_preference`.
     NormalizationMode normalization_preference = NormalizationMode::Auto;
-    /// Rust `decompose`/`compose`: None until normalisation is ported.
+    /// Port of `decompose`.
+    DecomposeFn decompose = nullptr;
+    /// Port of `compose`.
+    ComposeFn compose = nullptr;
     /// Port of `setup_masks`.
     SetupMasksFn setup_masks = nullptr;
     /// Port of `gpos_tag`: a GPOS is applied only if it has this script tag.
@@ -109,14 +131,6 @@ extern const OtShaper HEBREW_SHAPER;
 extern const OtShaper HANGUL_SHAPER;
 extern const OtShaper THAI_SHAPER;
 extern const OtShaper ARABIC_SHAPER;
-/// Port of `INDIC_SHAPER`: the fields a plan reads are real (no mark
-/// zeroing, no fallback positioning); its hooks are absent until the
-/// shaper is ported, so `shape()` cannot call a no-op.
-extern const OtShaper INDIC_SHAPER;
-extern const OtShaper ARABIC_SHAPER;
-/// Port of `INDIC_SHAPER`: the fields a plan reads are real (no mark
-/// zeroing, no fallback positioning); its hooks are absent until the
-/// shaper is ported, so `shape()` cannot call a no-op.
 extern const OtShaper INDIC_SHAPER;
 
 /// Port of `hangul.rs`'s `collect_features_hangul`.
@@ -130,11 +144,8 @@ void collect_features_arabic(void* planner);
 
 /// Port of `hebrew.rs`'s `compose`: Hebrew presentation-form shaping on top of
 /// Unicode composition.
-///
-/// Rust passes a `NormalizeContext`; the only field it reads is
-/// `plan.has_gpos_mark`, so the port takes that as a parameter instead.
-[[nodiscard]] std::optional<uint32_t> hebrew_compose(uint32_t a, uint32_t b,
-                                                     bool has_gpos_mark);
+[[nodiscard]] std::optional<uint32_t> hebrew_compose(
+    const normalize::NormalizeContext& ctx, uint32_t a, uint32_t b);
 
 /// Port of `hangul.rs`'s `preprocess_text_hangul`: chooses between a
 /// syllable's precomposed, partially precomposed and fully decomposed forms,
@@ -163,6 +174,45 @@ void mongolian_variation_selectors(Buffer& buffer);
 
 /// Port of `reorder_marks_arabic`.
 void reorder_marks_arabic(Buffer& buffer, size_t start, size_t end);
+
+/// Port of `arabic.rs`'s `setup_masks_inner`.
+void setup_masks_arabic(const ShapePlan& plan, Buffer& buffer);
+
+/// Port of `indic.rs`'s `collect_features`.
+void collect_features_indic(void* planner);
+
+/// Port of `indic.rs`'s `override_features`.
+void override_features_indic(void* planner);
+
+/// Port of `indic.rs`'s `create_data`.
+[[nodiscard]] std::shared_ptr<void> indic_create_data(const ShapePlan& plan);
+
+/// Port of `indic.rs`'s `setup_masks`: allocates the category and position
+/// variables and gives every glyph its Indic category and position.
+void setup_masks_indic(const ShapePlan& plan, Buffer& buffer);
+
+/// Port of the `PauseFn` type: `fn(&ShapePlan, &ShaperFont, &mut Buffer) -> Option<bool>`.
+///
+/// `nullopt` fails the buffer; `true` means "the pause may have changed the
+/// glyphs" and refreshes the digest; `false` means it certainly did not.
+using PauseFn = std::optional<bool> (*)(const ShapePlan& plan, const ShaperFont& font,
+                                        Buffer& buffer);
+
+/// Port of `indic.rs`'s `setup_syllables`, a GSUB pause.
+[[nodiscard]] std::optional<bool> setup_syllables_indic(const ShapePlan& plan,
+                                                        const ShaperFont& font, Buffer& buffer);
+
+/// Port of `indic.rs`'s `initial_reordering`, a GSUB pause.
+[[nodiscard]] std::optional<bool> initial_reordering_indic(const ShapePlan& plan,
+                                                           const ShaperFont& font, Buffer& buffer);
+
+/// Port of `indic.rs`'s `final_reordering`, a GSUB pause.
+[[nodiscard]] std::optional<bool> final_reordering_indic(const ShapePlan& plan,
+                                                         const ShaperFont& font, Buffer& buffer);
+
+/// Port of `syllabic.rs`'s `syllabic_clear_var`, a GSUB pause.
+[[nodiscard]] std::optional<bool> syllabic_clear_var(const ShapePlan& plan,
+                                                     const ShaperFont& font, Buffer& buffer);
 
 /// Port of `categorize`: picks the shaper for a script.
 ///

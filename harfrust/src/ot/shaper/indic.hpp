@@ -17,7 +17,10 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 
+#include "buffer.hpp"
+#include "ot/map.hpp"
 #include "script.hpp"
 #include "tag.hpp"
 
@@ -25,7 +28,17 @@ namespace harfrust {
 struct GlyphInfo;
 } // namespace harfrust
 
+namespace harfrust::normalize {
+struct NormalizeContext;
+} // namespace harfrust::normalize
+
+namespace harfrust {
+struct ShapePlan;
+class ShaperFont;
+} // namespace harfrust
+
 namespace harfrust::ot {
+class OtData;
 
 /// Port of `Category` (`type Category = u8`).
 using IndicCategory = uint8_t;
@@ -146,7 +159,7 @@ struct IndicConfig {
 /// the nine Indic scripts in this order; Khmer and Myanmar have their own
 /// arrays in their own shapers.
 inline constexpr std::array<IndicConfig, 11> INDIC_CONFIGS = {{
-    {std::nullopt, false, 0, RephPosition::AfterMain, RephMode::Implicit,
+    {std::nullopt, false, 0, RephPosition::BeforePost, RephMode::Implicit,
      BlwfMode::PreAndPost},
     {Script::DEVANAGARI, true, 0x094D, RephPosition::BeforePost, RephMode::Implicit,
      BlwfMode::PreAndPost},
@@ -184,28 +197,66 @@ struct IndicFeature {
                (uint32_t(uint8_t(bytes[2])) << 8) | uint32_t(uint8_t(bytes[3])));
 }
 
+/// C++ deviation: Rust writes the flags inline as
+/// `F_GLOBAL_MANUAL_JOINERS | F_PER_SYLLABLE`, but those live in
+/// `ot/map.hpp`, which cannot be included here without a cycle. The numbers
+/// are those constants; `indic.cpp` has a `static_assert` tying each one back
+/// to the named expression so a value change cannot drift silently.
+namespace indic_feature_flags {
+inline constexpr uint32_t F_GLOBAL_MANUAL_JOINERS = 0x000D;
+inline constexpr uint32_t F_MANUAL_JOINERS = 0x000C;
+inline constexpr uint32_t F_PER_SYLLABLE = 0x0040;
+} // namespace indic_feature_flags
+
+
 inline constexpr std::array<IndicFeature, 17> INDIC_FEATURES = {{
-    // Applied one at a time after initial reordering, constrained to the
-    // syllable.
-    {"nukt", 0},  // flags filled from feature_flags below; see indic.cpp
-    {"akhn", 0},
-    {"rphf", 0},
-    {"rkrf", 0},
-    {"pref", 0},
-    {"blwf", 0},
-    {"abvf", 0},
-    {"half", 0},
-    {"pstf", 0},
-    {"vatu", 0},
-    {"cjct", 0},
-    // Applied all at once after final reordering, constrained to the syllable.
-    {"init", 0},
-    {"pres", 0},
-    {"abvs", 0},
-    {"blws", 0},
-    {"psts", 0},
-    {"haln", 0},
+    // Basic features: applied one at a time after initial reordering,
+    // constrained to the syllable.
+    {"nukt", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"akhn", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"rphf", indic_feature_flags::F_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"rkrf", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"pref", indic_feature_flags::F_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"blwf", indic_feature_flags::F_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"abvf", indic_feature_flags::F_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"half", indic_feature_flags::F_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"pstf", indic_feature_flags::F_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"vatu", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"cjct", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    // Other features: applied all at once after final reordering, constrained
+    // to the syllable.
+    {"init", indic_feature_flags::F_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"pres", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"abvs", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"blws", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"psts", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
+    {"haln", indic_feature_flags::F_GLOBAL_MANUAL_JOINERS |
+                 indic_feature_flags::F_PER_SYLLABLE},
 }};
+
+/// Port of `category_flag`: a one-bit set for a category value.
+[[nodiscard]] inline constexpr uint32_t category_flag(uint32_t c) { return uint32_t(1) << c; }
+
+/// Port of `rb_flag_unsafe`: `1 << x`, or zero for a value past the word.
+[[nodiscard]] inline constexpr uint32_t rb_flag_unsafe(uint32_t x) {
+    return x < 32 ? uint32_t(1) << x : 0u;
+}
 
 /// Port of `indic_feature::*`, the INDIC_FEATURES indices. Must be kept in
 /// step with the array above.
@@ -229,6 +280,50 @@ inline constexpr size_t PSTS = 15;
 inline constexpr size_t HALN = 16;
 } // namespace indic_feature
 
+/// Port of `IndicWouldSubstituteFeature`.
+///
+/// Rust keeps the resolved lookup indices; the port keeps the map's list range
+/// and rebuilds the cached lookup when asked, because a `CachedLookup` belongs
+/// to one application.
+struct IndicWouldSubstituteFeature {
+    size_t lookup_begin = 0;
+    size_t lookup_end = 0;
+    bool zero_context = false;
+
+    /// Port of `IndicWouldSubstituteFeature::new`.
+    static IndicWouldSubstituteFeature new_(const OtMap& map, Tag tag, bool zero_context);
+    /// Port of `would_substitute`.
+    [[nodiscard]] bool would_substitute(const OtMap& map, const OtData& ot,
+                                        std::span<const uint32_t> glyphs,
+                                        int32_t* max_ops) const;
+};
+
+/// Port of `IndicShapePlan`.
+struct IndicShapePlan {
+    IndicConfig config;
+    bool is_old_spec = false;
+    IndicWouldSubstituteFeature rphf;
+    IndicWouldSubstituteFeature pref;
+    IndicWouldSubstituteFeature blwf;
+    IndicWouldSubstituteFeature pstf;
+    IndicWouldSubstituteFeature vatu;
+    std::array<Mask, 17> mask_array{};
+
+    /// Port of `IndicShapePlan::new`.
+    static IndicShapePlan new_(const ShapePlan& plan);
+};
+
+/// Port of `indic.rs`'s `preprocess_text`.
+[[nodiscard]] std::optional<bool> preprocess_text_indic(Buffer& buffer);
+
+/// Port of `indic.rs`'s `decompose`.
+[[nodiscard]] std::optional<std::pair<uint32_t, uint32_t>> decompose_indic(
+    const normalize::NormalizeContext& ctx, uint32_t ab);
+
+/// Port of `indic.rs`'s `compose`.
+[[nodiscard]] std::optional<uint32_t> compose_indic(const normalize::NormalizeContext& ctx,
+                                                    uint32_t a, uint32_t b);
+
 /// Port of `set_indic_properties`: fill a glyph's category and position from
 /// the generated table. Declared here, defined in `indic.cpp`, because it needs
 /// the buffer's glyph type.
@@ -236,5 +331,15 @@ inline constexpr size_t HALN = 16;
 /// C++ deviation: `GlyphInfo` lives in `harfrust`, not `harfrust::ot`, so the
 /// declaration names it fully rather than forward-declaring a second type.
 void set_indic_properties(harfrust::GlyphInfo& info);
+
+/// Port of `GlyphInfo::is_one_of` for the Indic shaper: false for a ligated
+/// glyph, since ligation makes the recorded category meaningless.
+[[nodiscard]] bool indic_is_one_of(const harfrust::GlyphInfo& info, uint32_t flags);
+/// Port of `GlyphInfo::is_joiner`.
+[[nodiscard]] bool indic_is_joiner(const harfrust::GlyphInfo& info);
+/// Port of `GlyphInfo::is_consonant`.
+[[nodiscard]] bool indic_is_consonant(const harfrust::GlyphInfo& info);
+/// Port of `GlyphInfo::is_halant`.
+[[nodiscard]] bool indic_is_halant(const harfrust::GlyphInfo& info);
 
 } // namespace harfrust::ot

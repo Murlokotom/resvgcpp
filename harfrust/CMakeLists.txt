@@ -74,6 +74,9 @@ set(_harfrust_ported_sources
   src/ot/shaper/thai.cpp
   src/ot/shaper/indic_machine.cpp
   src/ot/shaper/indic.cpp
+  src/ot/shaper/vowel_constraints.cpp
+  src/ot/shaper/indic_reorder.cpp
+  src/ot/shaper/syllabic.cpp
   src/ot/shaper/arabic.cpp
   src/shaper_font.cpp
   src/normalize.cpp

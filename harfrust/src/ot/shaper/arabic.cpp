@@ -393,18 +393,18 @@ void setup_masks_arabic(const harfrust::ShapePlan& plan, Buffer& buffer) {
 
 /// Port of `ARABIC_SHAPER`.
 ///
-/// The Arabic shaper's `preprocess_text` (joining), `setup_masks` (the four
-/// joining features per glyph), `create_data` (the Syriac fallback plan) and
-/// the `stch` postprocess belong to the shaping pass, which is not ported yet;
-/// they stay absent so `shape()` cannot call a hook that does nothing. The
-/// feature set, which is what a plan needs, is complete.
+/// `setup_masks` is `setup_masks_inner`, which runs the joining machine and
+/// gives each glyph the mask of the form it took — the same point in the
+/// pipeline upstream uses. `create_data` (the Syriac fallback plan), the `stch`
+/// postprocess and `reorder_marks` are not ported; they stay absent so `shape()`
+/// cannot call a hook that does nothing.
 const OtShaper ARABIC_SHAPER{
     .collect_features = collect_features_arabic,
     .override_features = nullptr,
     .preprocess_text = nullptr,
     .postprocess_glyphs = nullptr,
     .normalization_preference = NormalizationMode::Auto,
-    .setup_masks = nullptr,
+    .setup_masks = setup_masks_arabic,
     .gpos_tag = std::nullopt,
     .reorder_marks = nullptr,
     .zero_width_marks = ZeroWidthMarks::ByGdefLate,

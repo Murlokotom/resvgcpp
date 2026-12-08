@@ -62,6 +62,9 @@ public:
     /// the run is kept for context-sensitive shaping.
     static constexpr size_t CONTEXT_LENGTH = 5;
 
+    /// Port of `MAX_SYLLABLE_LENGTH`: the longest syllable a scanner may emit.
+    static constexpr size_t MAX_SYLLABLE_LENGTH = 64;
+
     /// Port of `MAX_LEN_FACTOR`.
     static constexpr size_t MAX_LEN_FACTOR = 512;
     /// Port of `MAX_LEN_MIN`.
@@ -419,6 +422,19 @@ public:
     void merge_out_clusters(size_t start, size_t end);
     /// Port of `merge_out_grapheme_clusters`.
     void merge_out_grapheme_clusters(size_t start, size_t end);
+    /// Port of `next_syllable`: the end of the syllable starting at `start`,
+    /// bounded by MAX_SYLLABLE_LENGTH.
+    [[nodiscard]] size_t next_syllable(size_t start) const {
+        if (start >= len_) return start;
+        const size_t end = start + std::min(len_ - start, MAX_SYLLABLE_LENGTH);
+        const size_t live_end = std::min({end, info_.size(), len_});
+        if (start >= live_end) return end;
+        const uint8_t syllable = info_[start].get_syllable();
+        size_t i = start;
+        while (i < live_end && info_[i].get_syllable() == syllable) ++i;
+        return i;
+    }
+
     /// Port of `merge_grapheme_clusters`: `merge_clusters` unless the level is
     /// `MONOTONE_CHARACTERS`.
     void merge_grapheme_clusters(size_t start, size_t end);

@@ -1,7 +1,10 @@
 // Port of harfrust-0.16.1/src/ot/shaper/mod.rs (the non-declaration half):
-// the two generic shapers and `categorize`.
+// the shaper tables and `categorize`.
 
 #include "ot/shaper/mod.hpp"
+
+#include "ot/shaper/indic.hpp"
+#include "unicode/mod.hpp"
 
 namespace harfrust::ot {
 
@@ -17,16 +20,17 @@ const OtShaper DEFAULT_SHAPER{
     .fallback_position = true,
 };
 
-/// Port of `INDIC_SHAPER`. Only the fields a plan reads are complete; the
-/// shaper's own hooks (feature collection, syllable preprocessing, masks) are
-/// absent until the Indic shaper is ported, so `shape()` cannot call them.
+/// Port of `INDIC_SHAPER`.
 const OtShaper INDIC_SHAPER{
-    .collect_features = nullptr,
-    .override_features = nullptr,
-    .preprocess_text = nullptr,
+    .collect_features = collect_features_indic,
+    .override_features = override_features_indic,
+    .create_data = indic_create_data,
+    .preprocess_text = preprocess_text_indic,
     .postprocess_glyphs = nullptr,
     .normalization_preference = NormalizationMode::ComposedDiacriticsNoShortCircuit,
-    .setup_masks = nullptr,
+    .decompose = decompose_indic,
+    .compose = compose_indic,
+    .setup_masks = setup_masks_indic,
     .gpos_tag = std::nullopt,
     .reorder_marks = nullptr,
     .zero_width_marks = ZeroWidthMarks::None,
@@ -90,15 +94,12 @@ const OtShaper& categorize(Script script, Direction direction,
     if (is_indic) {
         // A font designed for `DFLT`/`latn` gets the default shaper; an `indy3`
         // tag goes to USE; otherwise the Indic shaper.
-        const bool is_default_or_latin =
-            gsub_script == std::optional<Tag>(default_script()) ||
-            gsub_script == std::optional<Tag>(tag_from_bytes('l', 'a', 't', 'n'));
         if (is_default_or_latin) return DEFAULT_SHAPER;
-        if (gsub_script.has_value() && gsub_script->to_be_bytes()[3] == '3') return DEFAULT_SHAPER;
-        // The Indic shaper's hooks are not ported, but its *plan fields* are
-        // what decide mark zeroing and fallback positioning, and those are not
-        // the default: Indic zeroes no marks and does not fall back to
-        // positioning.
+        if (gsub_script.has_value() && gsub_script->to_be_bytes()[3] == '3') {
+            // Upstream: `&use_::UNIVERSAL_SHAPER`. Not ported, so this stays on
+            // the default, which the port's USE branch already does.
+            return DEFAULT_SHAPER;
+        }
         return INDIC_SHAPER;
     }
 

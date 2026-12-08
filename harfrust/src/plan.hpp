@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -56,6 +57,20 @@ struct ShapePlan {
 
     /// Port of `user_features`, kept so a plan can be matched against a key.
     std::vector<Feature> user_features;
+
+    /// Port of `ShapePlan::data`: the shaper's own plan data.
+    ///
+    /// Rust uses `Box<dyn Any>`; the port stores a `shared_ptr<void>` plus a
+    /// type tag, since only one shaper's data is alive per plan and the accessor
+    /// knows the type it asks for.
+    std::shared_ptr<void> data;
+    const void* data_type = nullptr;
+
+    /// Port of `ShapePlan::data::<T>()`.
+    template <typename T>
+    [[nodiscard]] const T& data_as() const {
+        return *static_cast<const T*>(data.get());
+    }
 };
 
 /// Port of `ShapePlanKey`: what makes two plans interchangeable.

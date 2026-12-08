@@ -20,19 +20,6 @@ namespace harfrust {
 
 namespace {
 
-/// Port of `hebrew.rs`'s `reorder_marks_hebrew` (defined in `hebrew.cpp`, which
-/// keeps it in an anonymous namespace because only the shaper table names it).
-/// Declared here so normalisation can be given the hook.
-} // namespace
-
-namespace ot {
-void reorder_marks_hebrew(Buffer& buffer, size_t start, size_t end);
-/// Port of `arabic.rs`'s `setup_masks_inner`, defined in `arabic.cpp`.
-void setup_masks_arabic(const ShapePlan& plan, Buffer& buffer);
-} // namespace ot
-
-namespace {
-
 using unicode::GeneralCategory;
 
 /// Port of `OtShapeContext`: the state one `shape()` call threads through its
@@ -63,15 +50,21 @@ struct OtShapeContext {
         form_clusters();
         ensure_native_direction();
 
-        // The shaper's preprocess hook. The port's hooks take the font (and,
-        // for Thai, a plan-derived flag) rather than the plan, so each is
-        // dispatched by the shaper table it belongs to.
+        // The shaper's preprocess hook.
+        //
+        // C++ deviation: upstream's hook is
+        // `fn(&ShapePlan, &ShaperFont, &mut Buffer)`, but the ported bodies need
+        // only some of the three, so each keeps a narrower signature and is
+        // dispatched by the shaper table it belongs to. The Indic hook is in
+        // the table itself.
         if (plan.shaper == &ot::HANGUL_SHAPER) {
             (void)ot::preprocess_text_hangul(buffer, font);
         } else if (plan.shaper == &ot::THAI_SHAPER) {
             const bool pua = plan.script.has_value() && *plan.script == Script::THAI &&
                              !plan.ot_map.found_script(ot::LayoutTableKind::Gsub);
             (void)ot::thai_preprocess_text(buffer, font, pua);
+        } else if (plan.shaper->preprocess_text != nullptr) {
+            if (!plan.shaper->preprocess_text(buffer).has_value()) buffer.index_failed();
         }
 
         substitute_pre();
@@ -114,10 +107,7 @@ struct OtShapeContext {
         // The shaper's `reorder_marks` hook is passed through to normalisation,
         // which runs it after sorting a mark run. Hebrew is the only ported
         // shaper with one.
-        normalize::normalize(buffer, font, plan.shaper->normalization_preference,
-                             plan.has_gpos_mark,
-                             plan.shaper == &ot::HEBREW_SHAPER ? ot::reorder_marks_hebrew
-                                                                : nullptr);
+        if (!normalize::normalize(plan, buffer, font).has_value()) buffer.index_failed();
 
         setup_masks();
 
@@ -206,9 +196,7 @@ struct OtShapeContext {
         // The shaper's `setup_masks`. Arabic runs the joining machine and gives
         // each glyph the mask of the form it took; that has to happen after
         // normalisation (the glyphs are mapped by then) and before the lookups.
-        if (plan.shaper == &ot::ARABIC_SHAPER) {
-            ot::setup_masks_arabic(plan, buffer);
-        }
+        if (plan.shaper->setup_masks != nullptr) plan.shaper->setup_masks(plan, buffer);
         // Hangul's setup_masks needs the plan's ljmo/vjmo/tjmo masks; those are
         // read straight from the map, which is what it does.
         for (const Feature& feature : features) {
