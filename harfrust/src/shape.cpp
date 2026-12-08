@@ -25,6 +25,8 @@ namespace {
 
 namespace ot {
 void reorder_marks_hebrew(Buffer& buffer, size_t start, size_t end);
+/// Port of `arabic.rs`'s `setup_masks_inner`, defined in `arabic.cpp`.
+void setup_masks_arabic(const ShapePlan& plan, Buffer& buffer);
 } // namespace ot
 
 namespace {
@@ -193,12 +195,14 @@ struct OtShapeContext {
     /// Port of `setup_masks`.
     void setup_masks() {
         setup_masks_fraction();
-        // The shaper's `setup_masks` needs the plan; the ported shapers that
-        // have one (Hangul) are handled here explicitly.
-        if (plan.shaper == &ot::HANGUL_SHAPER) {
-            // Hangul's setup_masks needs the plan's ljmo/vjmo/tjmo masks; those
-            // are read straight from the map, which is what it does.
+        // The shaper's `setup_masks`. Arabic runs the joining machine and gives
+        // each glyph the mask of the form it took; that has to happen after
+        // normalisation (the glyphs are mapped by then) and before the lookups.
+        if (plan.shaper == &ot::ARABIC_SHAPER) {
+            ot::setup_masks_arabic(plan, buffer);
         }
+        // Hangul's setup_masks needs the plan's ljmo/vjmo/tjmo masks; those are
+        // read straight from the map, which is what it does.
         for (const Feature& feature : features) {
             if (!feature.is_global() && !plan.ot_map.is_global(feature.tag)) {
                 const auto [mask, shift] = plan.ot_map.get_mask(feature.tag);

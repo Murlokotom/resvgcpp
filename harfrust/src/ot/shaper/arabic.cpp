@@ -16,6 +16,7 @@
 #include "arabic_table.hpp"
 #include "buffer_glyph.hpp"
 #include "ot/shaper/mod.hpp"
+#include "plan.hpp"
 #include "planner.hpp"
 #include "tag.hpp"
 #include "shaper_font.hpp"
@@ -358,6 +359,36 @@ void collect_features_arabic(void* planner_ptr) {
         .enable_feature(harfrust::Tag::from_bytes("clig"), F_MANUAL_ZWJ, 1);
     planner.ot_map
         .enable_feature(harfrust::Tag::from_bytes("mset"), F_MANUAL_ZWJ, 1);
+}
+
+/// Port of `setup_masks_inner`: run the joining machine, then give every glyph
+/// the mask of the form it took.
+///
+/// Rust reads `ArabicShapePlan::mask_array` (one mask per joining action, plus a
+/// zero for NONE) from the plan's data. The port reads the same four masks from
+/// the compiled map, which is what `data_create_arabic` fills the array from.
+void setup_masks_arabic(const harfrust::ShapePlan& plan, Buffer& buffer) {
+    if (!arabic_joining(buffer)) buffer.index_failed();
+
+    if (plan.script.has_value() && *plan.script == Script::MONGOLIAN) {
+        mongolian_variation_selectors(buffer);
+    }
+
+    // `arabic_action` is 0..=6 for the seven features and 7 for NONE; the array
+    // is `[isol, fina, fin2, fin3, medi, med2, init, 0]`.
+    const harfrust::Tag tags[7] = {
+        harfrust::Tag::from_bytes("isol"), harfrust::Tag::from_bytes("fina"),
+        harfrust::Tag::from_bytes("fin2"), harfrust::Tag::from_bytes("fin3"),
+        harfrust::Tag::from_bytes("medi"), harfrust::Tag::from_bytes("med2"),
+        harfrust::Tag::from_bytes("init"),
+    };
+    ot::Mask mask_array[8] = {};
+    for (size_t i = 0; i < 7; ++i) mask_array[i] = plan.ot_map.get_1_mask(tags[i]);
+    mask_array[7] = 0;
+
+    for (GlyphInfo& info : buffer.info_slice_mut()) {
+        info.mask |= mask_array[info.get_arabic_shaping_action() & 7];
+    }
 }
 
 /// Port of `ARABIC_SHAPER`.
