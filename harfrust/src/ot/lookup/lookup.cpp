@@ -12,6 +12,22 @@ namespace harfrust::ot {
 
 namespace {
 
+/// Port of Rust's `saturating_add` on `i32` (C++ signed overflow is UB).
+int32_t saturating_add(int32_t a, int32_t b) {
+    const int64_t sum = int64_t(a) + int64_t(b);
+    if (sum > INT32_MAX) return INT32_MAX;
+    if (sum < INT32_MIN) return INT32_MIN;
+    return int32_t(sum);
+}
+
+/// Port of Rust's `saturating_sub` on `i32`.
+int32_t saturating_sub(int32_t a, int32_t b) {
+    const int64_t diff = int64_t(a) - int64_t(b);
+    if (diff > INT32_MAX) return INT32_MAX;
+    if (diff < INT32_MIN) return INT32_MIN;
+    return int32_t(diff);
+}
+
 /// Reads a GSUB SingleSubst subtable at `at` in `data`.
 ///
 /// Port of `gsub::SingleSubst::read` plus the two formats' payloads. The
@@ -302,6 +318,121 @@ bool read_reverse_chain_subst(std::span<const uint8_t> data, CachedSubtable& out
     return true;
 }
 
+/// Reads a GPOS SinglePos subtable at the start of `data`.
+///
+/// Port of `gpos::SinglePos::read` (formats 1 and 2): format, coverage offset,
+/// value format, then either one value record or a count and one per covered
+/// glyph.
+bool read_single_pos(std::span<const uint8_t> data, CachedSubtable& out) {
+    const auto format = Uints::at(data, 0, 1, 2);
+    if (!format.has_value()) return false;
+
+    const auto coverage_offset = Uints::at(data, 2, 1, 2);
+    const auto value_format_field = Uints::at(data, 4, 1, 2);
+    if (!coverage_offset.has_value() || !value_format_field.has_value()) return false;
+
+    const size_t cov_at = coverage_offset->get(0).value();
+    if (cov_at >= data.size()) return false;
+    const uint16_t vf = uint16_t(value_format_field->get(0).value());
+
+    // Where the record data begins depends on the format.
+    if (format->get(0).value() == 1) {
+        out.kind = SubtableKind::SinglePos1;
+        out.coverage = Coverage::new_(data.subspan(cov_at));
+        if (out.coverage.is_none()) return false;
+        out.single_pos1.value = ValueRecord{data, 6, vf};
+        return true;
+    }
+    if (format->get(0).value() == 2) {
+        const auto value_count = Uints::at(data, 6, 1, 2);
+        if (!value_count.has_value()) return false;
+        out.kind = SubtableKind::SinglePos2;
+        out.coverage = Coverage::new_(data.subspan(cov_at));
+        if (out.coverage.is_none()) return false;
+        out.single_pos2.values = ValueRecord{data, 8, vf};
+        out.single_pos2.count = value_count->get(0).value();
+        return true;
+    }
+    return false;
+}
+
+/// Port of `apply_value`: adds a value record to glyph `idx`'s position.
+///
+/// Returns whether it changed anything. A truncated record changes nothing.
+/// The device/variation branch is omitted with a note: `usvg` never shapes a
+/// variable font, so no variation store exists and upstream itself returns
+/// early there (`ctx.layout.ot.var_store().is_none()`).
+bool apply_value(ApplyContext& ctx, size_t idx, const ValueRecord& record) {
+    if (idx >= ctx.buffer->glyph_positions().size()) return false;
+    if (record.offset + record.byte_len() > record.data.size()) return false;
+
+    const bool horizontal = is_horizontal(ctx.buffer->direction());
+
+    // Most kerning adjusts only the advance.
+    if (record.format == value_format::X_ADVANCE) {
+        if (record.byte_len() != 2) return false;
+        const int16_t value = int16_t((uint16_t(record.data[record.offset]) << 8) |
+                                      uint16_t(record.data[record.offset + 1]));
+        if (!horizontal) return false;
+        const int32_t x_advance = ctx.scale.scale_x(int32_t(value));
+        GlyphPosition& pos = ctx.buffer->glyph_positions_mut()[idx];
+        pos.x_advance = saturating_add(pos.x_advance, x_advance);
+        return value != 0;
+    }
+
+    // Port of `apply_value_fields`. Fields appear in the format's bit order.
+    GlyphPosition& pos = ctx.buffer->glyph_positions_mut()[idx];
+    size_t at = record.offset;
+    bool worked = false;
+
+    auto next = [&]() -> int16_t {
+        if (at + 2 > record.data.size()) {
+            at += 2;
+            return 0;
+        }
+        const int16_t v = int16_t((uint16_t(record.data[at]) << 8) |
+                                  uint16_t(record.data[at + 1]));
+        at += 2;
+        return v;
+    };
+
+    if ((record.format & value_format::X_PLACEMENT) != 0) {
+        const int16_t value = next();
+        worked |= value != 0;
+        pos.x_offset = saturating_add(pos.x_offset, ctx.scale.scale_x(int32_t(value)));
+    }
+    if ((record.format & value_format::Y_PLACEMENT) != 0) {
+        const int16_t value = next();
+        worked |= value != 0;
+        pos.y_offset = saturating_add(pos.y_offset, ctx.scale.scale_y(int32_t(value)));
+    }
+    if ((record.format & value_format::X_ADVANCE) != 0) {
+        const int16_t value = next();
+        worked |= horizontal && value != 0;
+        if (horizontal) {
+            pos.x_advance =
+                saturating_add(pos.x_advance, ctx.scale.scale_x(int32_t(value)));
+        }
+    }
+    if ((record.format & value_format::Y_ADVANCE) != 0) {
+        const int16_t value = next();
+        worked |= !horizontal && value != 0;
+        if (!horizontal) {
+            pos.y_advance =
+                saturating_sub(pos.y_advance, ctx.scale.scale_y(int32_t(value)));
+        }
+    }
+    // Device/variation fields follow. No variation store exists for the fonts
+    // this port shapes, and upstream returns early without one, so they are
+    // read (to keep the cursor honest) and ignored.
+    if ((record.format & value_format::X_PLACEMENT_DEVICE) != 0) next();
+    if ((record.format & value_format::Y_PLACEMENT_DEVICE) != 0) next();
+    if ((record.format & value_format::X_ADVANCE_DEVICE) != 0) next();
+    if ((record.format & value_format::Y_ADVANCE_DEVICE) != 0) next();
+
+    return worked;
+}
+
 /// Fills `out.digest` from the subtable's coverage, as `finish` does.
 void fill_digest_from_coverage(CachedSubtable& out) {
     for (uint16_t glyph : out.coverage.glyphs) out.digest.add(glyph);
@@ -338,8 +469,28 @@ bool CachedSubtable::apply(ApplyContext& ctx, uint32_t index) const {
             return apply_alternate_subst(ctx, index);
         case SubtableKind::ReverseChainSubst:
             return apply_reverse_chain_subst(ctx, index);
+        case SubtableKind::SinglePos1:
+            return apply_single_pos1(ctx);
+        case SubtableKind::SinglePos2:
+            return apply_single_pos2(ctx, index);
     }
     return false;
+}
+
+bool CachedSubtable::apply_single_pos1(ApplyContext& ctx) const {
+    apply_value(ctx, ctx.buffer->idx(), single_pos1.value);
+    ctx.buffer->set_idx(ctx.buffer->idx() + 1);
+    return true;
+}
+
+bool CachedSubtable::apply_single_pos2(ApplyContext& ctx, uint32_t index) const {
+    // A glyph covered past the end of the values has none.
+    if (index >= single_pos2.count) return false;
+    ValueRecord value = single_pos2.values;
+    value.offset += value.byte_len() * index;
+    apply_value(ctx, ctx.buffer->idx(), value);
+    ctx.buffer->set_idx(ctx.buffer->idx() + 1);
+    return true;
 }
 
 bool CachedSubtable::apply_alternate_subst(ApplyContext& ctx, uint32_t index) const {
@@ -593,6 +744,7 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
                 ok = read_reverse_chain_subst(inner, subtable);
                 cached.is_reversed = true;
             }
+            if (!is_subst && real_type == 1) ok = read_single_pos(inner, subtable);
         } else if (is_subst && lookup->lookup_type == 1) {
             ok = read_single_subst(data, subtable);
         } else if (is_subst && lookup->lookup_type == 2) {
@@ -603,6 +755,8 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             ok = read_ligature_subst(data, subtable);
         } else if (is_subst && lookup->lookup_type == 8) {
             ok = read_reverse_chain_subst(data, subtable);
+        } else if (!is_subst && lookup->lookup_type == 1) {
+            ok = read_single_pos(data, subtable);
         }
 
         if (!ok) continue;

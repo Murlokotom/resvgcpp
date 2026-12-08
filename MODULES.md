@@ -154,11 +154,11 @@ Source: crate `harfrust` 0.16.1.
   layout headers, Coverage/ClassDef, `OtData` (GDEF glyph classes and mark sets),
   all of `ot/apply`'s matcher and application core, the pass loops
   (`apply_forward`/`apply_backward`/`apply_string`) and `CachedLookup` with all
-  five GSUB lookup types (`SingleSubst`, `MultipleSubst`, `AlternateSubst`,
-  `LigatureSubst`, `ReverseChainSubst`).
-  Not done: the GPOS kinds and the context kinds, and the shapers, so
-  configuring with `PORTED` stops with an explicit error instead of building a
-  library that cannot shape text.
+  five GSUB lookup types plus GPOS `SinglePos`.
+  Not done: the remaining GPOS kinds (PairPos, CursivePos, the three mark
+  kinds) and the context kinds, and the shapers, so configuring with `PORTED`
+  stops with an explicit error instead of building a library that cannot shape
+  text.
 
 **Two CMake targets** because both backends define the same `harfrust::`
 symbols (that is the point of a drop-in backend) and cannot share a library:

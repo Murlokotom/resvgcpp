@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -43,6 +44,10 @@ enum class SubtableKind : uint8_t {
     AlternateSubst,
     /// GSUB lookup type 8: a chaining substitution applied backwards.
     ReverseChainSubst,
+    /// GPOS lookup type 1, format 1: one value record for every covered glyph.
+    SinglePos1,
+    /// GPOS lookup type 1, format 2: a value record per covered glyph.
+    SinglePos2,
 };
 
 /// Port of `gsub::SingleSubst1` (the format-1 mapping, applied as `+delta`).
@@ -109,6 +114,46 @@ struct ReverseChainSubst {
     std::vector<Coverage> lookahead;
 };
 
+/// Port of `gpos::ValueFormat`: which fields a value record carries, in the
+/// order they appear.
+namespace value_format {
+inline constexpr uint16_t X_PLACEMENT = 0x0001;
+inline constexpr uint16_t Y_PLACEMENT = 0x0002;
+inline constexpr uint16_t X_ADVANCE = 0x0004;
+inline constexpr uint16_t Y_ADVANCE = 0x0008;
+inline constexpr uint16_t X_PLACEMENT_DEVICE = 0x0010;
+inline constexpr uint16_t Y_PLACEMENT_DEVICE = 0x0020;
+inline constexpr uint16_t X_ADVANCE_DEVICE = 0x0040;
+inline constexpr uint16_t Y_ADVANCE_DEVICE = 0x0080;
+inline constexpr uint16_t ANY_DEVICE_OR_VARIDX =
+    X_PLACEMENT_DEVICE | Y_PLACEMENT_DEVICE | X_ADVANCE_DEVICE | Y_ADVANCE_DEVICE;
+} // namespace value_format
+
+/// Port of `ValueRecord`: a record's position and its format, read on demand.
+///
+/// `data` is the offset data of the table *containing* the record, because the
+/// device/variation offsets inside a record are relative to that table.
+struct ValueRecord {
+    std::span<const uint8_t> data;
+    size_t offset = 0;
+    uint16_t format = 0;
+
+    /// Port of `record_byte_len`: two bytes per set bit.
+    [[nodiscard]] size_t byte_len() const {
+        return size_t(std::popcount(uint16_t(format & 0x00FF))) * 2;
+    }
+};
+
+/// Port of `SinglePos1` / `SinglePos2` payloads.
+struct SinglePos1 {
+    ValueRecord value;
+};
+struct SinglePos2 {
+    /// The first value record; record `i` starts `byte_len` past the previous.
+    ValueRecord values;
+    uint32_t count = 0;
+};
+
 /// Port of `CachedSubtable`.
 class CachedSubtable {
 public:
@@ -130,6 +175,10 @@ public:
     AlternateSubst alternate;
     /// ReverseChainSubst payload.
     ReverseChainSubst reverse;
+    /// SinglePos (format 1) payload.
+    SinglePos1 single_pos1;
+    /// SinglePos (format 2) payload.
+    SinglePos2 single_pos2;
 
     /// Port of `coverage_index`.
     [[nodiscard]] std::optional<uint32_t> coverage_index(uint32_t glyph) const {
@@ -149,6 +198,9 @@ public:
     bool apply_alternate_subst(ApplyContext& ctx, uint32_t index) const;
     /// Port of `ReverseChainSubst1::apply`.
     bool apply_reverse_chain_subst(ApplyContext& ctx, uint32_t index) const;
+    /// Port of `gpos::SinglePos1::apply` / `SinglePos2::apply`.
+    bool apply_single_pos1(ApplyContext& ctx) const;
+    bool apply_single_pos2(ApplyContext& ctx, uint32_t index) const;
 };
 
 /// Port of `CachedLookup`.
