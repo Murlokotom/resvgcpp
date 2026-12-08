@@ -100,6 +100,11 @@ public:
     /// Port of `units_per_em`.
     [[nodiscard]] virtual uint16_t units_per_em() const { return units_per_em_; }
 
+    /// Port of `ShaperFont::scale`. `Scale::default()` is identity, since
+    /// `harfrust` shapes in font units; the accessor exists because the Arabic
+    /// stretch pass reads the sign of its x scale.
+    [[nodiscard]] const Scale& scale() const { return scale_; }
+
     /// Port of `layout`: the tables and the em size, borrowed.
     ///
     /// The returned view points at this font, so it must not outlive it.

@@ -20,6 +20,7 @@
 #include "plan.hpp"
 #include "planner.hpp"
 #include "tag.hpp"
+#include "saturating.hpp"
 #include "shaper_font.hpp"
 #include "unicode/mod.hpp"
 
@@ -373,6 +374,208 @@ std::optional<bool> record_stch(const harfrust::ShapePlan& plan, const ShaperFon
     return false;
 }
 
+/// Port of `copy_glyph_to` out of the stretch pass: copies the glyph and its
+/// position into the slot the pass is writing.
+void copy_glyph_to(Buffer& buffer, size_t from, size_t to) {
+    auto& infos = buffer.glyph_infos_mut();
+    auto& positions = buffer.glyph_positions_mut();
+    if (from >= infos.size() || to >= infos.size() || from >= positions.size() ||
+        to >= positions.size()) {
+        return;
+    }
+    infos[to] = infos[from];
+    positions[to] = positions[from];
+}
+
+/// Port of `apply_stch_passes`: the two-pass stretch.
+///
+/// Pass one (`MEASURE`) counts the extra glyphs the repeating tiles need and
+/// caches each tile's advance in the position's free word; pass two (`CUT`)
+/// enlarges the way in from the back, copying tiles and splitting the remaining
+/// width across their offsets.
+bool apply_stch_passes(const ShaperFont& font, Buffer& buffer, bool rtl) {
+    size_t extra_glyphs_needed = 0;  // Set during MEASURE, used during CUT
+    constexpr int MEASURE = 0;
+    constexpr int CUT = 1;
+
+    for (int step = 0; step < 2; ++step) {
+        const size_t new_len = buffer.len() + extra_glyphs_needed;  // write head during CUT
+        size_t i = buffer.len();
+        size_t j = new_len;
+        while (i != 0) {
+            auto& infos = buffer.glyph_infos_mut();
+            auto& positions = buffer.glyph_positions_mut();
+            if (i > infos.size()) return false;
+
+            if (!arabic_action::is_stch(infos[i - 1].get_arabic_shaping_action())) {
+                if (step == CUT) {
+                    j -= 1;
+                    copy_glyph_to(buffer, i - 1, j);
+                }
+                i -= 1;
+                continue;
+            }
+
+            // Yay, justification!
+            int32_t w_total = 0;      // Total to be filled
+            int32_t w_fixed = 0;      // Sum of fixed tiles
+            int32_t w_repeating = 0;  // Sum of repeating tiles
+            int32_t n_fixed = 0;
+            int32_t n_repeating = 0;
+
+            const size_t end = i;
+            while (i != 0 && arabic_action::is_stch(infos[i - 1].get_arabic_shaping_action())) {
+                i -= 1;
+                const GlyphInfo& info = infos[i];
+                // GPOS attachment propagation has finished, so `pos.var` can
+                // cache the tile advance for the copying pass.
+                if (step == MEASURE) {
+                    const auto advance = font.glyph_h_advance(info.glyph_id);
+                    positions[i].stretch_advance = uint32_t(advance);
+                }
+                const int32_t width = int32_t(positions[i].stretch_advance);
+
+                if (info.get_arabic_shaping_action() == arabic_action::STRETCHING_FIXED) {
+                    w_fixed = saturating_add_i32(w_fixed, width);
+                    n_fixed += 1;
+                } else {
+                    w_repeating = saturating_add_i32(w_repeating, width);
+                    n_repeating += 1;
+                }
+            }
+
+            const size_t start = i;
+            size_t context = i;
+            while (context != 0) {
+                const GlyphInfo& info = infos[context - 1];
+                if (arabic_action::is_stch(info.get_arabic_shaping_action()) ||
+                    !(info.is_default_ignorable() || is_word_category(info.general_category()))) {
+                    break;
+                }
+                context -= 1;
+                w_total = saturating_add_i32(w_total, positions[context].x_advance);
+            }
+
+            i += 1;  // Don't touch i again.
+
+            // Number of additional times to repeat each repeating tile.
+            int32_t n_copies = 0;
+
+            int32_t w_remaining = saturating_sub_i32(w_total, w_fixed);
+            const int sign = font.scale().scale_x_unrounded(1.0) < 0.0 ? -1 : 1;
+            const int64_t remaining = (int64_t(w_total) - int64_t(w_fixed)) * sign;
+            const int64_t repeating = int64_t(w_repeating) * sign;
+            if (remaining > repeating && repeating > 0) {
+                n_copies = clamp_i64_to_i32(remaining / repeating - 1);
+            }
+
+            // See if we can improve the fit by adding an extra repeat and
+            // squeezing them together a bit.
+            int32_t extra_repeat_overlap = 0;
+            const int64_t shortfall = remaining - repeating * (int64_t(n_copies) + 1);
+            if (shortfall <= 0) w_remaining = clamp_i64_to_i32(-shortfall * sign);
+            if (shortfall > 0 && n_repeating > 0) {
+                n_copies += 1;
+                const int64_t excess = (int64_t(n_copies) + 1) * repeating - remaining;
+                if (excess > 0) {
+                    extra_repeat_overlap =
+                        clamp_i64_to_i32(excess / (int64_t(n_copies) * int64_t(n_repeating)));
+                    w_remaining = 0;
+                }
+            }
+
+            // Cap the number of copies so a crafted font cannot make the buffer
+            // grow without bound (and so n_copies * n_repeating cannot overflow).
+            constexpr int32_t STCH_MAX_GLYPHS = 256;
+            int32_t max_copies = 0;
+            if (n_repeating > 0) {
+                const int32_t base_glyphs = n_fixed + n_repeating;
+                if (base_glyphs < STCH_MAX_GLYPHS) {
+                    max_copies = (STCH_MAX_GLYPHS - base_glyphs) / n_repeating;
+                }
+            }
+            if (n_copies > max_copies) n_copies = max_copies;
+
+            if (step == MEASURE) {
+                const size_t copies = n_copies > 0 ? size_t(n_copies) : 0;
+                const size_t reps = n_repeating > 0 ? size_t(n_repeating) : 0;
+                extra_glyphs_needed += copies * reps;
+            } else {
+                buffer.unsafe_to_break(context, end);
+                int32_t x_offset = w_remaining / 2;
+                if (!rtl) x_offset = -x_offset;
+
+                for (size_t k = end; k > start; --k) {
+                    const GlyphInfo info = infos[k - 1];
+                    const int32_t width = int32_t(positions[k - 1].stretch_advance);
+
+                    int32_t repeat = 1;
+                    if (info.get_arabic_shaping_action() ==
+                        arabic_action::STRETCHING_REPEATING) {
+                        repeat += n_copies;
+                    }
+
+                    // Each appended copy takes this position, which is stored
+                    // back afterwards.
+                    GlyphPosition pos = positions[k - 1];
+                    pos.x_advance = 0;
+
+                    for (int32_t n = 0; n < repeat; ++n) {
+                        if (rtl) {
+                            x_offset = saturating_sub_i32(x_offset, width);
+                            if (n > 0) x_offset = saturating_add_i32(x_offset, extra_repeat_overlap);
+                        }
+
+                        pos.x_offset = x_offset;
+
+                        // Append copy.
+                        j -= 1;
+                        if (j >= infos.size() || j >= positions.size()) return false;
+                        infos[j] = info;
+                        positions[j] = pos;
+
+                        if (!rtl) {
+                            x_offset = saturating_add_i32(x_offset, width);
+                            if (n > 0) x_offset = saturating_sub_i32(x_offset, extra_repeat_overlap);
+                        }
+                    }
+                    positions[k - 1] = pos;
+                }
+            }
+
+            i -= 1;
+        }
+
+        if (step == MEASURE) {
+            if (!buffer.reserve(buffer.len() + extra_glyphs_needed)) break;
+        } else {
+            buffer.set_length(new_len);
+        }
+    }
+    return true;
+}
+
+/// Port of `apply_stch`: run the stretch for a right-to-left run, reversing
+/// first when the buffer is left-to-right because the pass walks backwards.
+void apply_stch(const ShaperFont& font, Buffer& buffer) {
+    if ((buffer.scratch_flags() & Buffer::SCRATCH_FLAG_ARABIC_HAS_STCH) == 0) return;
+
+    const bool rtl = buffer.direction() == harfrust::Direction::RightToLeft;
+
+    if (!rtl) buffer.reverse();
+
+    // A failed lookup abandons the stretch but still restores the direction.
+    if (!apply_stch_passes(font, buffer, rtl)) buffer.index_failed();
+
+    if (!rtl) buffer.reverse();
+}
+
+/// Port of `postprocess_glyphs_arabic`.
+void postprocess_glyphs_arabic(const harfrust::ShapePlan& /*plan*/, const ShaperFont& font,
+                               Buffer& buffer) {
+    apply_stch(font, buffer);
+}
+
 /// Port of `ARABIC_FEATURES`.
 constexpr std::array<harfrust::Tag, 7> ARABIC_FEATURES = {
     harfrust::Tag::from_bytes("isol"), harfrust::Tag::from_bytes("fina"), harfrust::Tag::from_bytes("fin2"),
@@ -479,14 +682,14 @@ void setup_masks_arabic(const harfrust::ShapePlan& plan, Buffer& buffer) {
 ///
 /// `setup_masks` runs the joining machine and gives each glyph the mask of the
 /// form it took; `reorder_marks` moves modifier combining marks to the front of
-/// their class block. `create_data` (the Syriac fallback plan) and the `stch`
-/// postprocess are not ported; they stay absent so `shape()` cannot call a hook
-/// that does nothing.
+/// their class block; `postprocess_glyphs` applies the `stch` stretch.
+/// `create_data` (the Syriac fallback plan) is not ported; it stays absent so
+/// `shape()` cannot call a hook that does nothing.
 const OtShaper ARABIC_SHAPER{
     .collect_features = collect_features_arabic,
     .override_features = nullptr,
     .preprocess_text = nullptr,
-    .postprocess_glyphs = nullptr,
+    .postprocess_glyphs = postprocess_glyphs_arabic,
     .normalization_preference = NormalizationMode::Auto,
     .setup_masks = setup_masks_arabic,
     .gpos_tag = std::nullopt,

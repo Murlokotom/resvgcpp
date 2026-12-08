@@ -77,12 +77,9 @@ struct OtShapeContext {
         deal_with_variation_selectors();
         hide_default_ignorables();
 
-        if (plan.shaper == &ot::HEBREW_SHAPER) {
-            // Hebrew's postprocess hook is `compose`, which is already wired
-            // through normalisation; there is no separate glyph pass.
+        if (plan.shaper->postprocess_glyphs != nullptr) {
+            plan.shaper->postprocess_glyphs(plan, font, buffer);
         }
-
-        // Arabic's `postprocess_glyphs` (the `stch` stretch) is not ported.
     }
 
     /// Port of `substitute_default`.

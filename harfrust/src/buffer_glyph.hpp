@@ -143,6 +143,11 @@ struct GlyphPosition {
     int16_t attach_chain = 0;
     uint8_t attach_type = 0;
 
+    /// Port of `GlyphPosition::var`: a free word a pass can cache in. The
+    /// Arabic stretch pass caches each tile's advance here between its measure
+    /// and cut passes.
+    uint32_t stretch_advance = 0;
+
     /// Port of `GlyphPosition::attach_chain` / `set_attach_chain`.
     [[nodiscard]] int16_t get_attach_chain() const { return attach_chain; }
     void set_attach_chain(int16_t n) { attach_chain = n; }

@@ -88,7 +88,9 @@ using ComposeFn = std::optional<uint32_t> (*)(const normalize::NormalizeContext&
 /// Port of `preprocess_text`: `fn(&ShapePlan, &ShaperFont, &mut Buffer) -> Option<()>`.
 /// `false` is Rust's `None`, which fails the buffer.
 using PreprocessTextFn = bool (*)(const ShapePlan& plan, const ShaperFont& font, Buffer& buffer);
-using PostprocessGlyphsFn = void (*)(Buffer& buffer);
+/// Port of `postprocess_glyphs`: `fn(&ShapePlan, &ShaperFont, &mut Buffer)`.
+using PostprocessGlyphsFn = void (*)(const ShapePlan& plan, const ShaperFont& font,
+                                    Buffer& buffer);
 using SetupMasksFn = void (*)(const ShapePlan& plan, Buffer& buffer);
 using ReorderMarksFn = void (*)(Buffer& buffer, size_t start, size_t end);
 
