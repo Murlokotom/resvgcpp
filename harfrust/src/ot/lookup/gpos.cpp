@@ -106,7 +106,13 @@ void search_second_glyph(ApplyContext& ctx, SecondGlyph& second) {
     }
     second.state = SecondGlyph::State::Found;
     second.index = index;
-    second.buf_idx = index + 1;
+    // Port of `Self::Found { buf_idx: iter.buf_idx, .. }`: the iterator's own
+    // cursor after a successful `next`, which is the index of the matched glyph
+    // — *not* one past it. `apply_pair` leaves the cursor there when the pair
+    // has no second value record, so the second glyph is considered as the
+    // first glyph of the next pair. Advancing past it here drops every other
+    // kerning pair in a run ("AVATAR" loses the second V-A and the A-T).
+    second.buf_idx = index;
     second.glyph = infos[index].glyph_id;
 }
 
