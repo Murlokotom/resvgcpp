@@ -264,11 +264,18 @@ std::optional<bool> normalize(Buffer& buffer, const ShaperFont& font, Normalizat
 
             // From idx to end are simple clusters.
             if (might_short_circuit) {
+                // Port of `font.nominal_glyphs(NominalGlyphs::new(infos))`: map
+                // the glyphs that the font covers, *writing the result into
+                // `normalizer_glyph_index`*, and stop at the first it lacks.
+                // `map_glyphs_fast` later copies that field into `glyph_id`, so
+                // counting without writing would map every glyph to 0.
+                auto& infos = buffer.glyph_infos_mut();
                 const size_t idx = buffer.idx();
                 size_t done = 0;
-                while (idx + done < end && idx + done < buffer.glyph_infos().size()) {
-                    const auto glyph = font.nominal_glyph(buffer.glyph_infos()[idx + done].glyph_id);
+                while (idx + done < end && idx + done < infos.size()) {
+                    const auto glyph = font.nominal_glyph(infos[idx + done].glyph_id);
                     if (!glyph.has_value()) break;
+                    infos[idx + done].set_normalizer_glyph_index(*glyph);
                     ++done;
                 }
                 buffer.next_glyphs(done);

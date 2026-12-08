@@ -929,6 +929,13 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
         if (!ok) continue;
         fill_digest_from_coverage(subtable);
         cached.digest.union_with(subtable.digest);
+        // Port of `digest_second`: a subtable that does not override it answers
+        // `SetDigest::full` — the conservative default, because a lookup that
+        // reads a second glyph anywhere may match anywhere. The port has no
+        // per-kind `digest_second` yet, so every subtable takes the default and
+        // the lookup-level digest is full. That is what the Rust default does;
+        // a lookup that *narrowed* it would apply less often, never more.
+        cached.digest_second = SetDigest::full();
         cached.subtables.push_back(std::move(subtable));
     }
 
