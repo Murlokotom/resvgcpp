@@ -35,6 +35,10 @@ enum class SubtableKind : uint8_t {
     SingleSubst1,
     /// GSUB lookup type 1, format 2: coverage glyphs map through a list.
     SingleSubst2,
+    /// GSUB lookup type 2: one glyph becomes a sequence.
+    MultipleSubst,
+    /// GSUB lookup type 4: a sequence becomes one glyph.
+    LigatureSubst,
 };
 
 /// Port of `gsub::SingleSubst1` (the format-1 mapping, applied as `+delta`).
@@ -59,6 +63,31 @@ struct SingleSubst2 {
     }
 };
 
+/// Port of `gsub::MultipleSubst1`: one glyph becoming a sequence.
+///
+/// Rust keeps the sequence offsets and reads each sequence on demand; the port
+/// resolves them once, because a lookup is rebuilt per application anyway and
+/// the sequences are small.
+struct MultipleSubst {
+    /// `sequences[coverage index]` replaces the covered glyph.
+    std::vector<std::vector<uint16_t>> sequences;
+};
+
+/// Port of `gsub::LigatureSet` / `gsub::Ligature`: one first component, then
+/// the alternative ligatures that start with it.
+struct Ligature {
+    /// The glyph that replaces the whole sequence.
+    uint16_t glyph = 0;
+    /// The components *after* the first one (`component_glyph_ids`).
+    std::vector<uint16_t> components;
+};
+
+/// Port of `gsub::LigatureSubst1`: `sets[coverage index]` holds the ligatures
+/// that start at the covered glyph.
+struct LigatureSubst {
+    std::vector<std::vector<Ligature>> sets;
+};
+
 /// Port of `CachedSubtable`.
 class CachedSubtable {
 public:
@@ -72,6 +101,10 @@ public:
     SingleSubst1 single1;
     /// Format-2 payload.
     SingleSubst2 single2;
+    /// MultipleSubst payload.
+    MultipleSubst multiple;
+    /// LigatureSubst payload.
+    LigatureSubst ligature;
 
     /// Port of `coverage_index`.
     [[nodiscard]] std::optional<uint32_t> coverage_index(uint32_t glyph) const {
@@ -81,6 +114,12 @@ public:
     /// Port of `CachedSubtableKind::apply`: apply at `index` (the coverage
     /// index). Returns whether the subtable applied.
     bool apply(ApplyContext& ctx, uint32_t index) const;
+
+    /// Port of `gsub::MultipleSubst1::apply`.
+    bool apply_multiple_subst(ApplyContext& ctx, uint32_t index) const;
+    /// Port of `apply_ligature_set` / `apply_ligature`.
+    bool apply_ligature_subst(ApplyContext& ctx, uint32_t index) const;
+    bool apply_one_ligature(ApplyContext& ctx, const Ligature& lig) const;
 };
 
 /// Port of `CachedLookup`.

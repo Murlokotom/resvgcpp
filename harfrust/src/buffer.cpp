@@ -429,10 +429,16 @@ bool Buffer::sync() {
     next_glyphs(len_ - idx_);
 
     if (have_separate_output_) {
-        // The written output is authoritative: move it into `info_`.
+        // The written output is authoritative, and only its first `out_len_`
+        // entries are real: the vector tracks the input's capacity, which can
+        // be longer. Rust swaps `info` and `pos` wholesale and then trims to
+        // `out_len`, so the same trim happens here.
+        out_info_.resize(out_len_, GlyphInfo{});
         info_ = std::move(out_info_);
         out_info_.clear();
         have_separate_output_ = false;
+        // `pos` must stay as long as `info` for the invariants `ensure` keeps.
+        if (pos_.size() < info_.size()) pos_.resize(info_.size(), GlyphPosition{});
     }
 
     len_ = out_len_;

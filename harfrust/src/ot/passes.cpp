@@ -22,8 +22,12 @@ bool apply_forward(ApplyContext& ctx, const CachedLookup& lookup) {
     while (ctx.buffer->allocation_successful()) {
         const size_t idx = ctx.buffer->idx();
         const auto& infos = ctx.buffer->glyph_infos();
+        // Only the live prefix is the buffer: `info_` can be longer than `len_`
+        // because growing the arrays keeps spare slots, and Rust's `info.len()`
+        // never exceeds `len` after `sync`.
+        const size_t live = std::min(infos.size(), ctx.buffer->len());
         size_t j = idx;
-        while (j < infos.size()) {
+        while (j < live) {
             const GlyphInfo& info = infos[j];
             if (lookup.digest.may_have(info.glyph_id) && (info.mask & lookup_mask) != 0 &&
                 check_glyph_property(ot, info, lookup_props)) {
@@ -31,6 +35,7 @@ bool apply_forward(ApplyContext& ctx, const CachedLookup& lookup) {
             }
             j += 1;
         }
+        if (j == live && live < infos.size()) j = live;
 
         if (j > idx) ctx.buffer->next_glyphs(j - idx);
         if (ctx.buffer->idx() >= ctx.buffer->len()) break;
