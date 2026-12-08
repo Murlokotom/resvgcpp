@@ -121,10 +121,25 @@ Source: crate `read-fonts` 0.47.0.
 
 Ported: the SFNT directory, `head`/`hhea`/`hmtx`/`maxp`/`OS/2`/`post`/`vhea`/
 `vmtx` metrics tables, `cmap` (formats 0/2/4/6/8/10/12/13/14/15), `glyf`/`loca`,
-and the CBLC/CBDT bitmap tables.
+the CBLC/CBDT bitmap tables and GDEF.
 
 Status: **ported (harness)**. The `cmap` and `glyf` layers were verified with
-dedicated harnesses over all corpus fonts.
+dedicated harnesses over all corpus fonts; GDEF against HarfBuzz over every
+glyph of all corpus fonts.
+
+**Deliberate scope decision: this module is "what `usvg` needs", not a full
+port of the crate.** Upstream `read-fonts` also owns the *parsing* of the
+GSUB/GPOS layout tables (`generated_gsub.rs`, `generated_gpos.rs`,
+`generated_layout.rs`), with `harfrust` owning only their application. The port
+instead parses those tables inside `harfrust/src/ot/lookup/build.cpp`, because
+`read-fonts` here was grown to the surface `usvg` reaches and nothing more.
+
+That keeps the crate split visible where it matters — `harfrust` still has one
+file per upstream source (`build.rs` holds the readers, `gsub.rs`/`gpos.rs`/
+`context.rs` the appliers) — while avoiding a second copy of every generated
+layout record for a consumer that never asks for one. The cost is that a future
+consumer wanting GSUB/GPOS *parsing* without shaping would have to reach into
+`harfrust` rather than `read-fonts`; if that ever happens, the readers move.
 
 ## `skrifa`
 
