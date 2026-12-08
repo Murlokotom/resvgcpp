@@ -109,7 +109,15 @@ extern const OtShaper HEBREW_SHAPER;
 extern const OtShaper HANGUL_SHAPER;
 extern const OtShaper THAI_SHAPER;
 extern const OtShaper ARABIC_SHAPER;
+/// Port of `INDIC_SHAPER`: the fields a plan reads are real (no mark
+/// zeroing, no fallback positioning); its hooks are absent until the
+/// shaper is ported, so `shape()` cannot call a no-op.
+extern const OtShaper INDIC_SHAPER;
 extern const OtShaper ARABIC_SHAPER;
+/// Port of `INDIC_SHAPER`: the fields a plan reads are real (no mark
+/// zeroing, no fallback positioning); its hooks are absent until the
+/// shaper is ported, so `shape()` cannot call a no-op.
+extern const OtShaper INDIC_SHAPER;
 
 /// Port of `hangul.rs`'s `collect_features_hangul`.
 void collect_features_hangul(void* planner);

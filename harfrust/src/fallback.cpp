@@ -9,6 +9,9 @@
 
 #include "fallback.hpp"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include <array>
 #include <tuple>
 

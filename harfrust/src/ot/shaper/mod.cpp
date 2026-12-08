@@ -17,6 +17,22 @@ const OtShaper DEFAULT_SHAPER{
     .fallback_position = true,
 };
 
+/// Port of `INDIC_SHAPER`. Only the fields a plan reads are complete; the
+/// shaper's own hooks (feature collection, syllable preprocessing, masks) are
+/// absent until the Indic shaper is ported, so `shape()` cannot call them.
+const OtShaper INDIC_SHAPER{
+    .collect_features = nullptr,
+    .override_features = nullptr,
+    .preprocess_text = nullptr,
+    .postprocess_glyphs = nullptr,
+    .normalization_preference = NormalizationMode::ComposedDiacriticsNoShortCircuit,
+    .setup_masks = nullptr,
+    .gpos_tag = std::nullopt,
+    .reorder_marks = nullptr,
+    .zero_width_marks = ZeroWidthMarks::None,
+    .fallback_position = false,
+};
+
 /// Port of `DUMBER_SHAPER`: same as default but no mark advance zeroing and no
 /// fallback positioning.
 const OtShaper DUMBER_SHAPER{
@@ -72,8 +88,18 @@ const OtShaper& categorize(Script script, Direction direction,
                           script == Script::ORIYA || script == Script::TAMIL ||
                           script == Script::TELUGU;
     if (is_indic) {
-        // Neither the Indic nor the USE shaper is ported yet.
-        return DEFAULT_SHAPER;
+        // A font designed for `DFLT`/`latn` gets the default shaper; an `indy3`
+        // tag goes to USE; otherwise the Indic shaper.
+        const bool is_default_or_latin =
+            gsub_script == std::optional<Tag>(default_script()) ||
+            gsub_script == std::optional<Tag>(tag_from_bytes('l', 'a', 't', 'n'));
+        if (is_default_or_latin) return DEFAULT_SHAPER;
+        if (gsub_script.has_value() && gsub_script->to_be_bytes()[3] == '3') return DEFAULT_SHAPER;
+        // The Indic shaper's hooks are not ported, but its *plan fields* are
+        // what decide mark zeroing and fallback positioning, and those are not
+        // the default: Indic zeroes no marks and does not fall back to
+        // positioning.
+        return INDIC_SHAPER;
     }
 
     if (script == Script::KHMER) return DEFAULT_SHAPER;
