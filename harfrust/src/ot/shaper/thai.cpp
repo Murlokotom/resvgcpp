@@ -311,8 +311,8 @@ std::optional<size_t> move_nikhahit(Buffer& buffer, size_t end) {
 /// Port of `preprocess_text`.
 ///
 /// Rust tests `plan.script == Some(THAI) && !plan.ot_map.found_script(Gsub)` to
-/// decide whether the PUA fallback runs; the port takes that as a flag, because
-/// the plan is not ported yet. `shape()` will pass the same two conditions.
+/// decide whether the PUA fallback runs. The port passes that in as a flag, and
+/// `preprocess_text_thai` computes it from the plan the same way.
 std::optional<bool> thai_preprocess_text(Buffer& buffer, const ShaperFont& font,
                                          bool apply_pua_shaping) {
     const auto is_sara_am = [](uint32_t u) { return (u & ~uint32_t(0x0080)) == 0x0E33; };

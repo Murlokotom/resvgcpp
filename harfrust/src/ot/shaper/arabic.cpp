@@ -670,9 +670,11 @@ void collect_features_arabic(void* planner_ptr) {
         .enable_feature(harfrust::Tag::from_bytes("rlig"), F_MANUAL_ZWJ | F_HAS_FALLBACK, 1);
 
     if (planner.script.has_value() && *planner.script == Script::ARABIC) {
-        // The Syriac fallback shaper is not ported; for an Arabic run the
-        // pause is where that fallback would run, and its plan is what decides
-        // whether it does anything.
+        // Upstream adds `arabic_fallback_shape` here. The fallback shaper that
+        // pause would run is not ported (`arabic_fallback.rs`: it synthesises
+        // lookups for legacy fonts with no joining features, which no corpus
+        // font needs), so the pause is present but does nothing. The stage
+        // itself still splits the lookup list where upstream splits it.
         planner.ot_map.add_gsub_pause(nullptr);
     }
 
