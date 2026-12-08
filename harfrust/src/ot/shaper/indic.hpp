@@ -314,7 +314,8 @@ struct IndicShapePlan {
 };
 
 /// Port of `indic.rs`'s `preprocess_text`.
-[[nodiscard]] std::optional<bool> preprocess_text_indic(Buffer& buffer);
+[[nodiscard]] bool preprocess_text_indic(const ShapePlan& plan, const ShaperFont& font,
+                                         Buffer& buffer);
 
 /// Port of `indic.rs`'s `decompose`.
 [[nodiscard]] std::optional<std::pair<uint32_t, uint32_t>> decompose_indic(

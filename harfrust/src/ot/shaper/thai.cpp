@@ -14,6 +14,7 @@
 
 #include "buffer_glyph.hpp"
 #include "ot/shaper/mod.hpp"
+#include "plan.hpp"
 #include "shaper_font.hpp"
 #include "unicode/mod.hpp"
 
@@ -353,9 +354,18 @@ std::optional<bool> thai_preprocess_text(Buffer& buffer, const ShaperFont& font,
     return true;
 }
 
+/// Port of `thai.rs`'s `preprocess_text` hook. The private-use fallback only
+/// runs when the script is Thai and the font has no Thai GSUB.
+bool preprocess_text_thai(const harfrust::ShapePlan& plan, const ShaperFont& font,
+                          Buffer& buffer) {
+    const bool apply_pua_shaping = plan.script.has_value() && *plan.script == Script::THAI &&
+                                   !plan.ot_map.found_script(LayoutTableKind::Gsub);
+    return thai_preprocess_text(buffer, font, apply_pua_shaping).has_value();
+}
+
 /// Port of `THAI_SHAPER`.
 const OtShaper THAI_SHAPER{
-    .preprocess_text = nullptr,  // needs the font and the plan flag; see shape()
+    .preprocess_text = preprocess_text_thai,
     .postprocess_glyphs = nullptr,
     .normalization_preference = NormalizationMode::Auto,
     .setup_masks = nullptr,

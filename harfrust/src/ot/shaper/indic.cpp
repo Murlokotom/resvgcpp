@@ -206,7 +206,8 @@ void override_features_indic(void* planner_ptr) {
 }
 
 /// Port of `preprocess_text`.
-std::optional<bool> preprocess_text_indic(Buffer& buffer) {
+bool preprocess_text_indic(const ShapePlan& /*plan*/, const ShaperFont& /*font*/,
+                           Buffer& buffer) {
     preprocess_text_vowel_constraints(buffer);
     return true;
 }

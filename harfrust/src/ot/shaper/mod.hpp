@@ -85,7 +85,9 @@ using DecomposeFn = std::optional<std::pair<uint32_t, uint32_t>> (*)(const norma
 using ComposeFn = std::optional<uint32_t> (*)(const normalize::NormalizeContext&, uint32_t a,
                                               uint32_t b);
 
-using PreprocessTextFn = std::optional<bool> (*)(Buffer& buffer);
+/// Port of `preprocess_text`: `fn(&ShapePlan, &ShaperFont, &mut Buffer) -> Option<()>`.
+/// `false` is Rust's `None`, which fails the buffer.
+using PreprocessTextFn = bool (*)(const ShapePlan& plan, const ShaperFont& font, Buffer& buffer);
 using PostprocessGlyphsFn = void (*)(Buffer& buffer);
 using SetupMasksFn = void (*)(const ShapePlan& plan, Buffer& buffer);
 using ReorderMarksFn = void (*)(Buffer& buffer, size_t start, size_t end);
@@ -150,20 +152,26 @@ void collect_features_arabic(void* planner);
 /// Port of `hangul.rs`'s `preprocess_text_hangul`: chooses between a
 /// syllable's precomposed, partially precomposed and fully decomposed forms,
 /// and gives the resulting jamo their `ljmo`/`vjmo`/`tjmo` feature.
-///
-/// Rust's hook takes the plan and the font; this one only needs the font.
 [[nodiscard]] std::optional<bool> preprocess_text_hangul(Buffer& buffer,
                                                          const ShaperFont& font);
+
+/// Port of `hangul.rs`'s `preprocess_text` (the hook wrapper).
+[[nodiscard]] bool preprocess_text_hangul_hook(const ShapePlan& plan, const ShaperFont& font,
+                                               Buffer& buffer);
 
 /// Port of `thai.rs`'s `preprocess_text`: decomposes SARA AM into NIKHAHIT +
 /// SARA AA and moves the NIKHAHIT back over the above-base marks, then runs the
 /// private-use fallback when the font has no Thai GSUB.
 ///
-/// `apply_pua_shaping` is Rust's `plan.script == THAI && !plan.ot_map.found_script(Gsub)`,
-/// passed in because the plan is not ported yet.
+/// `apply_pua_shaping` is Rust's `plan.script == THAI && !plan.ot_map.found_script(Gsub)`.
 [[nodiscard]] std::optional<bool> thai_preprocess_text(Buffer& buffer,
                                                        const ShaperFont& font,
                                                        bool apply_pua_shaping);
+
+/// Port of `thai.rs`'s `preprocess_text` (the hook wrapper), which computes
+/// `apply_pua_shaping` from the plan.
+[[nodiscard]] bool preprocess_text_thai(const ShapePlan& plan, const ShaperFont& font,
+                                        Buffer& buffer);
 
 /// Port of `arabic.rs`'s `arabic_joining`: assigns each glyph its shaping action
 /// from its joining type and its neighbours'.

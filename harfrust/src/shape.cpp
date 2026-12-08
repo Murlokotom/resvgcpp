@@ -51,20 +51,8 @@ struct OtShapeContext {
         ensure_native_direction();
 
         // The shaper's preprocess hook.
-        //
-        // C++ deviation: upstream's hook is
-        // `fn(&ShapePlan, &ShaperFont, &mut Buffer)`, but the ported bodies need
-        // only some of the three, so each keeps a narrower signature and is
-        // dispatched by the shaper table it belongs to. The Indic hook is in
-        // the table itself.
-        if (plan.shaper == &ot::HANGUL_SHAPER) {
-            (void)ot::preprocess_text_hangul(buffer, font);
-        } else if (plan.shaper == &ot::THAI_SHAPER) {
-            const bool pua = plan.script.has_value() && *plan.script == Script::THAI &&
-                             !plan.ot_map.found_script(ot::LayoutTableKind::Gsub);
-            (void)ot::thai_preprocess_text(buffer, font, pua);
-        } else if (plan.shaper->preprocess_text != nullptr) {
-            if (!plan.shaper->preprocess_text(buffer).has_value()) buffer.index_failed();
+        if (plan.shaper->preprocess_text != nullptr) {
+            if (!plan.shaper->preprocess_text(plan, font, buffer)) buffer.index_failed();
         }
 
         substitute_pre();

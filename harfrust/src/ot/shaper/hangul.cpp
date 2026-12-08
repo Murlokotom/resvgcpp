@@ -12,6 +12,7 @@
 
 #include "buffer_glyph.hpp"
 #include "ot/shaper/mod.hpp"
+#include "plan.hpp"
 #include "planner.hpp"
 #include "tag.hpp"
 #include "shaper_font.hpp"
@@ -322,6 +323,12 @@ void setup_masks_hangul(const harfrust::ShapePlan& plan, Buffer& buffer) {
     }
 }
 
+/// Port of `hangul.rs`'s `preprocess_text` hook.
+bool preprocess_text_hangul_hook(const harfrust::ShapePlan& /*plan*/, const ShaperFont& font,
+                                 Buffer& buffer) {
+    return preprocess_text_hangul(buffer, font).has_value();
+}
+
 /// Port of `HANGUL_SHAPER`.
 ///
 /// `preprocess_text` is dispatched from `shape()` because the hook needs the
@@ -330,7 +337,7 @@ const OtShaper HANGUL_SHAPER{
     .collect_features = collect_features_hangul,
     .override_features = override_features_hangul,
     .create_data = hangul_create_data,
-    .preprocess_text = nullptr,  // the hook needs the font; see shape()
+    .preprocess_text = preprocess_text_hangul_hook,
     .postprocess_glyphs = nullptr,
     // A Hangul syllable is already decomposed by this shaper, so Unicode
     // normalisation must not touch it.
