@@ -151,14 +151,14 @@ Source: crate `harfrust` 0.16.1.
   `harfrust::` API, no external shaping library. Done so far: tags, scripts,
   directions, features, languages, the Unicode property layer, the Buffer
   (including its in-place output mode), `SetDigest`, `Scale`, the GSUB/GPOS
-  layout headers, Coverage/ClassDef, `OtData` (GDEF glyph classes and mark sets)
-  and all of `ot/apply`'s matcher and application core (`Matcher`,
-  `SkippingIterator`, `match_input`/`match_backtrack`/`match_lookahead`,
-  `check_glyph_property`, `apply_lookup`, `ligate_input`).
-  Not done: the pass loops `apply_forward`/`apply_backward`,
-  `CachedLookup`/`CachedSubtable` and the concrete lookup types, so configuring
-  with `PORTED` stops with an explicit error instead of building a library that
-  cannot shape text.
+  layout headers, Coverage/ClassDef, `OtData` (GDEF glyph classes and mark sets),
+  all of `ot/apply`'s matcher and application core, the pass loops
+  (`apply_forward`/`apply_backward`/`apply_string`) and `CachedLookup` with its
+  first lookup type (GSUB `SingleSubst`, plain and behind an extension).
+  Not done: the remaining lookup types (MultipleSubst, AlternateSubst,
+  LigatureSubst, ReverseChainSubst, the GPOS kinds and the context kinds) and
+  the shapers, so configuring with `PORTED` stops with an explicit error instead
+  of building a library that cannot shape text.
 
 **Two CMake targets** because both backends define the same `harfrust::`
 symbols (that is the point of a drop-in backend) and cannot share a library:

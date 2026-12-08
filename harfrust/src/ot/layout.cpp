@@ -93,6 +93,9 @@ LayoutTable LayoutTable::new_(std::span<const uint8_t> data) {
             Lookup lookup;
             lookup.lookup_type = *type;
             lookup.flag.bits = *flag;
+            // The subtable offsets are relative to the Lookup, so record where
+            // it starts: the lookup builders slice the table from there.
+            lookup.offset = lu;
 
             const size_t subs = lu + 6;
             lookup.subtable_offsets.reserve(*sub_count);

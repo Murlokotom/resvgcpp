@@ -59,6 +59,8 @@ set(_harfrust_ported_sources
   src/ot/data.cpp
   src/ot/apply.cpp
   src/ot/apply_context.cpp
+  src/ot/passes.cpp
+  src/ot/lookup/lookup.cpp
 )
 
 add_library(harfrust-ported STATIC ${_harfrust_ported_sources})

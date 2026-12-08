@@ -82,6 +82,9 @@ struct Lookup {
     std::vector<uint16_t> subtable_offsets;
     /// Mark filtering set, present only with `USE_MARK_FILTERING_SET`.
     std::optional<uint16_t> mark_filtering_set;
+    /// Where this Lookup starts in the table, so `offset + subtable_offsets[i]`
+    /// is an absolute position.
+    size_t offset = 0;
 };
 
 /// The parsed GSUB or GPOS header, with every list it points at.
@@ -123,6 +126,10 @@ public:
     [[nodiscard]] const Lookup* lookup(size_t index) const {
         return index < lookups_.size() ? &lookups_[index] : nullptr;
     }
+
+    /// The whole GSUB/GPOS table bytes, which the lookup builders slice into
+    /// subtables (offsets are relative to the table start).
+    [[nodiscard]] std::span<const uint8_t> data() const { return data_; }
 
 private:
     std::span<const uint8_t> data_{};

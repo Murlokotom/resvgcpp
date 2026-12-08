@@ -3,6 +3,8 @@
 
 #include "ot/apply.hpp"
 
+#include "ot/lookup/lookup.hpp"
+
 namespace harfrust::ot {
 
 ApplyContext::ApplyContext(LayoutTableKind table_index, const LayoutData& layout, Scale scale,
@@ -107,11 +109,17 @@ std::optional<bool> ApplyContext::recurse(uint16_t sub_lookup_index) {
 
     lookup_index = sub_lookup_index;
 
-    // Rust resolves the lookup through the cache and calls `lookup.apply`.
-    // The port has no cache, and no lookup types yet, so this hook is where
-    // that call will go; until then a nested lookup reports "not applied",
-    // which is what a missing lookup does upstream too.
+    // Rust: `layout.ot.lookup(table_index, idx)` then `lookup.apply(self)`.
+    // The port builds the cached lookup on demand; a lookup whose type is not
+    // ported has no subtables and cannot apply, which is `None` here.
     std::optional<bool> applied = std::nullopt;
+    if (table != nullptr) {
+        if (auto lookup = build_lookup(*table, sub_lookup_index, is_subst)) {
+            lookup_props = lookup->props_bits();
+            update_matchers();
+            applied = lookup->apply(*this, false);
+        }
+    }
 
     lookup_props = saved_props;
     lookup_index = saved_index;

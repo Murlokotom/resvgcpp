@@ -105,6 +105,12 @@ public:
     Scale scale;
     Buffer* buffer;
 
+    /// The layout table the current pass is walking, and whether it is GSUB.
+    /// Rust reaches these through `layout.ot` (`ot.lookup(...)`); the port
+    /// keeps them here because the lookup cache is built per application.
+    const LayoutTable* table = nullptr;
+    bool is_subst = false;
+
     bool per_syllable = false;
     uint16_t lookup_index = 0xFFFF;
     uint32_t lookup_props = 0xFFFFFFFF;
