@@ -44,6 +44,7 @@ inline constexpr uint32_t REMOVE_DEFAULT_IGNORABLES = 0x0008;
 inline constexpr uint32_t DO_NOT_INSERT_DOTTED_CIRCLE = 0x0010;
 inline constexpr uint32_t VERIFY = 0x0020;
 inline constexpr uint32_t PRODUCE_UNSAFE_TO_CONCAT = 0x0040;
+inline constexpr uint32_t PRODUCE_SAFE_TO_INSERT_TATWEEL = 0x0080;
 } // namespace buffer_flags
 
 /// Port of `Buffer`.
@@ -341,6 +342,14 @@ public:
     void unsafe_to_concat_from_outbuffer(size_t start, size_t end);
     /// Port of `unsafe_to_concat`.
     void unsafe_to_concat(size_t start, size_t end);
+    /// Port of `safe_to_insert_tatweel`.
+    void safe_to_insert_tatweel(size_t start, size_t end);
+    /// Port of `context[side][index]` / `context_len[side]`, used by the Arabic
+    /// joining machine to join across a run boundary.
+    [[nodiscard]] uint32_t context(size_t side, size_t index) const {
+        return context_[side][index];
+    }
+    [[nodiscard]] size_t context_len(size_t side) const { return context_len_[side]; }
     /// Port of `set_glyph_flags`.
     void set_glyph_flags(uint32_t flags, std::optional<size_t> start,
                          std::optional<size_t> end, bool interior, bool from_out_buffer);

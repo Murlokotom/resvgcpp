@@ -190,6 +190,11 @@ struct GlyphInfo {
     /// `OT_SHAPER_VAR_U8_AUXILIARY_VAR` (u8, word 2, index 3). Holds which jamo
     /// class the glyph is, so `setup_masks` can pick `ljmo`/`vjmo`/`tjmo`.
     uint8_t hangul_shaping_feature = 0;
+    /// Port of `ARABIC_SHAPING_ACTION_VAR`, the *same* alias: upstream the
+    /// Arabic and Hangul shapers share one byte because no run is both. The
+    /// port keeps two names for the same storage requirement and documents it,
+    /// so a reader cannot mistake them for independent fields.
+    uint8_t arabic_shaping_action = 0;
 
     // ---- accessors -------------------------------------------------------
     // Each pair is one `declare_buffer_var!` expansion upstream.
@@ -209,6 +214,9 @@ struct GlyphInfo {
     /// Port of the `hangul_shaping_feature` accessor pair.
     [[nodiscard]] uint8_t get_hangul_shaping_feature() const { return hangul_shaping_feature; }
     void set_hangul_shaping_feature(uint8_t v) { hangul_shaping_feature = v; }
+    /// Port of the `arabic_shaping_action` accessor pair.
+    [[nodiscard]] uint8_t get_arabic_shaping_action() const { return arabic_shaping_action; }
+    void set_arabic_shaping_action(uint8_t v) { arabic_shaping_action = v; }
 
     // ---- glyph flags (port of `GlyphInfo::flags` and friends) ------------
 

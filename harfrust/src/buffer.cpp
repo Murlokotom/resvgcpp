@@ -642,6 +642,17 @@ void Buffer::unsafe_to_concat(size_t start, size_t end) {
     set_glyph_flags(GlyphFlags::UNSAFE_TO_CONCAT, start, end, false, false);
 }
 
+void Buffer::safe_to_insert_tatweel(size_t start, size_t end) {
+    // Without the flag a tatweel is not safe, so upstream falls back to marking
+    // the range unsafe-to-break instead.
+    if ((flags_ & buffer_flags::PRODUCE_SAFE_TO_INSERT_TATWEEL) == 0) {
+        set_glyph_flags(GlyphFlags::UNSAFE_TO_BREAK | GlyphFlags::UNSAFE_TO_CONCAT, start,
+                        end, true, false);
+        return;
+    }
+    set_glyph_flags(GlyphFlags::SAFE_TO_INSERT_TATWEEL, start, end, true, false);
+}
+
 void Buffer::set_glyph_flags(uint32_t flags, std::optional<size_t> start,
                              std::optional<size_t> end, bool interior,
                              bool from_out_buffer) {

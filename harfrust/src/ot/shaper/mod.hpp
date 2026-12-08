@@ -126,6 +126,16 @@ extern const OtShaper THAI_SHAPER;
                                                        const ShaperFont& font,
                                                        bool apply_pua_shaping);
 
+/// Port of `arabic.rs`'s `arabic_joining`: assigns each glyph its shaping action
+/// from its joining type and its neighbours'.
+[[nodiscard]] bool arabic_joining(Buffer& buffer);
+
+/// Port of `mongolian_variation_selectors`.
+void mongolian_variation_selectors(Buffer& buffer);
+
+/// Port of `reorder_marks_arabic`.
+void reorder_marks_arabic(Buffer& buffer, size_t start, size_t end);
+
 /// Port of `categorize`: picks the shaper for a script.
 ///
 /// `gsub_script` is the script tag the font's GSUB actually selected, which
