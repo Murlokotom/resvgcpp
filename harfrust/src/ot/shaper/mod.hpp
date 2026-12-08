@@ -98,6 +98,7 @@ struct OtShaper {
 extern const OtShaper DEFAULT_SHAPER;
 extern const OtShaper HEBREW_SHAPER;
 extern const OtShaper HANGUL_SHAPER;
+extern const OtShaper THAI_SHAPER;
 
 /// Port of `hebrew.rs`'s `compose`: Hebrew presentation-form shaping on top of
 /// Unicode composition.
@@ -114,6 +115,16 @@ extern const OtShaper HANGUL_SHAPER;
 /// Rust's hook takes the plan and the font; this one only needs the font.
 [[nodiscard]] std::optional<bool> preprocess_text_hangul(Buffer& buffer,
                                                          const ShaperFont& font);
+
+/// Port of `thai.rs`'s `preprocess_text`: decomposes SARA AM into NIKHAHIT +
+/// SARA AA and moves the NIKHAHIT back over the above-base marks, then runs the
+/// private-use fallback when the font has no Thai GSUB.
+///
+/// `apply_pua_shaping` is Rust's `plan.script == THAI && !plan.ot_map.found_script(Gsub)`,
+/// passed in because the plan is not ported yet.
+[[nodiscard]] std::optional<bool> thai_preprocess_text(Buffer& buffer,
+                                                       const ShaperFont& font,
+                                                       bool apply_pua_shaping);
 
 /// Port of `categorize`: picks the shaper for a script.
 ///
