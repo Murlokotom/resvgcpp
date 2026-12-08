@@ -632,6 +632,11 @@ void Buffer::unsafe_to_concat_from_outbuffer(size_t start, size_t end) {
     set_glyph_flags(GlyphFlags::UNSAFE_TO_CONCAT, start, end, false, true);
 }
 
+void Buffer::unsafe_to_concat(size_t start, size_t end) {
+    if ((flags_ & buffer_flags::PRODUCE_UNSAFE_TO_CONCAT) == 0) return;
+    set_glyph_flags(GlyphFlags::UNSAFE_TO_CONCAT, start, end, false, false);
+}
+
 void Buffer::set_glyph_flags(uint32_t flags, std::optional<size_t> start,
                              std::optional<size_t> end, bool interior,
                              bool from_out_buffer) {

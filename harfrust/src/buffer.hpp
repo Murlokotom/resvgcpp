@@ -328,6 +328,8 @@ public:
     void unsafe_to_break_from_outbuffer(size_t start, size_t end);
     /// Port of `unsafe_to_concat_from_outbuffer`.
     void unsafe_to_concat_from_outbuffer(size_t start, size_t end);
+    /// Port of `unsafe_to_concat`.
+    void unsafe_to_concat(size_t start, size_t end);
     /// Port of `set_glyph_flags`.
     void set_glyph_flags(uint32_t flags, std::optional<size_t> start,
                          std::optional<size_t> end, bool interior, bool from_out_buffer);

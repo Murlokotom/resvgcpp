@@ -48,6 +48,10 @@ enum class SubtableKind : uint8_t {
     SinglePos1,
     /// GPOS lookup type 1, format 2: a value record per covered glyph.
     SinglePos2,
+    /// GPOS lookup type 2, format 1: explicit pair sets.
+    PairPos1,
+    /// GPOS lookup type 2, format 2: pair values by glyph class.
+    PairPos2,
 };
 
 /// Port of `gsub::SingleSubst1` (the format-1 mapping, applied as `+delta`).
@@ -154,6 +158,46 @@ struct SinglePos2 {
     uint32_t count = 0;
 };
 
+/// One explicit pair: the second glyph and the two value records.
+struct PairValue {
+    uint16_t second = 0;
+    ValueRecord value1;
+    ValueRecord value2;
+};
+
+/// Port of `PairPos1`: `pair_sets[coverage index]` lists the pairs that start
+/// with the covered glyph, sorted by second glyph.
+struct PairPos1 {
+    std::vector<std::vector<PairValue>> pair_sets;
+};
+
+/// Port of `PairPos2`: pair values by first/second class.
+struct PairPos2 {
+    ClassDef class_def1;
+    ClassDef class_def2;
+    /// `class1_count` rows of `class2_count` records. Empty when the matrix is
+    /// truncated.
+    uint16_t class1_count = 0;
+    uint16_t class2_count = 0;
+    /// The matrix, or empty when unreadable.
+    std::vector<uint8_t> matrix;
+    /// Where the matrix starts within the subtable's data.
+    size_t matrix_offset = 0;
+    uint16_t format1 = 0;
+    uint16_t format2 = 0;
+};
+
+/// Port of `SecondGlyph`: the result of finding the glyph after the current
+/// one, cached so a lookup's subtables share one search.
+struct SecondGlyph {
+    enum class State { Unknown, Missing, Found, Failed };
+    State state = State::Unknown;
+    size_t unsafe_to = 0;
+    size_t index = 0;
+    size_t buf_idx = 0;
+    uint32_t glyph = 0;
+};
+
 /// Port of `CachedSubtable`.
 class CachedSubtable {
 public:
@@ -179,6 +223,10 @@ public:
     SinglePos1 single_pos1;
     /// SinglePos (format 2) payload.
     SinglePos2 single_pos2;
+    /// PairPos (format 1) payload.
+    PairPos1 pair_pos1;
+    /// PairPos (format 2) payload.
+    PairPos2 pair_pos2;
 
     /// Port of `coverage_index`.
     [[nodiscard]] std::optional<uint32_t> coverage_index(uint32_t glyph) const {
@@ -201,6 +249,9 @@ public:
     /// Port of `gpos::SinglePos1::apply` / `SinglePos2::apply`.
     bool apply_single_pos1(ApplyContext& ctx) const;
     bool apply_single_pos2(ApplyContext& ctx, uint32_t index) const;
+    /// Port of `PairPos1::apply` / `PairPos2::apply`, sharing `second`.
+    bool apply_pair_pos1(ApplyContext& ctx, uint32_t index, SecondGlyph& second) const;
+    bool apply_pair_pos2(ApplyContext& ctx, SecondGlyph& second) const;
 };
 
 /// Port of `CachedLookup`.
@@ -223,7 +274,11 @@ public:
     /// Port of `apply`: try the subtables in turn, returning whether one
     /// applied. `use_hot_subtable_cache` is accepted for signature parity; the
     /// port has no glyph-info class cache yet, so it is unused.
+    ///
+    /// `second` lets a lookup share the search for the pair's second glyph
+    /// between its subtables, as upstream's `walk_sharing_second_glyph` does.
     std::optional<bool> apply(ApplyContext& ctx, bool use_hot_subtable_cache) const;
+    std::optional<bool> apply_with_second(ApplyContext& ctx, SecondGlyph& second) const;
 };
 
 /// Builds the cached form of lookup `index` from a parsed table.

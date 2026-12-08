@@ -4,6 +4,7 @@
 #include "ot/lookup/lookup.hpp"
 
 #include <bit>
+#include <tuple>
 
 #include "ot/lookup/offsets.hpp"
 #include "ot/lookup/uints.hpp"
@@ -433,6 +434,173 @@ bool apply_value(ApplyContext& ctx, size_t idx, const ValueRecord& record) {
     return worked;
 }
 
+/// Finds the glyph after the current one, for the pair lookups.
+///
+/// Port of `SecondGlyph::search` / `get` / `resolve`: one search per lookup,
+/// shared by all its pair subtables, and a "missing" result records how far the
+/// search went so the caller can mark the buffer unsafe to concatenate.
+void search_second_glyph(ApplyContext& ctx, SecondGlyph& second) {
+    if (second.state != SecondGlyph::State::Unknown) return;
+
+    SkippingIterator iter(ctx, false, MatchFn{});
+    if (!iter.reset(iter.buffer.idx()).has_value()) iter.buffer.index_failed();
+    size_t unsafe_to = 0;
+    if (!iter.next(&unsafe_to)) {
+        second.state = SecondGlyph::State::Missing;
+        second.unsafe_to = unsafe_to;
+        return;
+    }
+    const size_t index = iter.index();
+    const auto& infos = iter.buffer.glyph_infos();
+    if (index >= infos.size()) {
+        second.state = SecondGlyph::State::Failed;
+        return;
+    }
+    second.state = SecondGlyph::State::Found;
+    second.index = index;
+    second.buf_idx = index + 1;
+    second.glyph = infos[index].glyph_id;
+}
+
+/// Port of `SecondGlyph::resolve`: the found tuple, or nullopt after marking
+/// the buffer unsafe to concatenate.
+std::optional<std::tuple<size_t, size_t, uint32_t>> resolve_second_glyph(
+    ApplyContext& ctx, SecondGlyph& second) {
+    switch (second.state) {
+        case SecondGlyph::State::Found:
+            return std::make_tuple(second.index, second.buf_idx, second.glyph);
+        case SecondGlyph::State::Missing:
+            ctx.buffer->unsafe_to_concat(ctx.buffer->idx(), second.unsafe_to);
+            return std::nullopt;
+        case SecondGlyph::State::Unknown:
+        case SecondGlyph::State::Failed:
+            return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+/// Port of `apply_pair`.
+bool apply_pair(ApplyContext& ctx, size_t second_index, size_t buf_idx,
+                const ValueRecord& value1, const ValueRecord& value2) {
+    const bool has_value2 = value2.byte_len() != 0;
+    const bool worked1 = value1.byte_len() != 0 &&
+                         apply_value(ctx, ctx.buffer->idx(), value1);
+    const bool worked2 = has_value2 && apply_value(ctx, second_index, value2);
+    if (worked1 || worked2) {
+        ctx.buffer->unsafe_to_break(ctx.buffer->idx(), second_index + 1);
+    } else {
+        // Even a zero-valued record is a hazard: a different second glyph could
+        // select a non-zero one.
+        ctx.buffer->unsafe_to_concat(ctx.buffer->idx(), second_index + 1);
+    }
+    if (has_value2) {
+        buf_idx += 1;
+        // https://github.com/harfbuzz/harfbuzz/issues/3824
+        // https://github.com/harfbuzz/harfbuzz/issues/3888#issuecomment-1326781116
+        ctx.buffer->unsafe_to_break(ctx.buffer->idx(), buf_idx + 1);
+    }
+    ctx.buffer->set_idx(buf_idx);
+    return true;
+}
+
+/// Reads a GPOS PairPos subtable at the start of `data`.
+bool read_pair_pos(std::span<const uint8_t> data, CachedSubtable& out) {
+    const auto format = Uints::at(data, 0, 1, 2);
+    if (!format.has_value()) return false;
+
+    const auto coverage_offset = Uints::at(data, 2, 1, 2);
+    const auto vf1 = Uints::at(data, 4, 1, 2);
+    const auto vf2 = Uints::at(data, 6, 1, 2);
+    if (!coverage_offset.has_value() || !vf1.has_value() || !vf2.has_value()) return false;
+
+    const size_t cov_at = coverage_offset->get(0).value();
+    if (cov_at >= data.size()) return false;
+
+    if (format->get(0).value() == 1) {
+        const auto set_count = Uints::at(data, 8, 1, 2);
+        if (!set_count.has_value()) return false;
+
+        out.kind = SubtableKind::PairPos1;
+        out.coverage = Coverage::new_(data.subspan(cov_at));
+        if (out.coverage.is_none()) return false;
+
+        out.pair_pos1.pair_sets.clear();
+        const size_t n = set_count->get(0).value();
+        const auto offsets = Uints::at(data, 10, n, 2);
+        if (!offsets.has_value() && n != 0) return false;
+
+        const uint16_t f1 = uint16_t(vf1->get(0).value());
+        const uint16_t f2 = uint16_t(vf2->get(0).value());
+        const size_t len1 = ValueRecord{{}, 0, f1}.byte_len();
+        const size_t len2 = ValueRecord{{}, 0, f2}.byte_len();
+        const size_t record_len = 2 + len1 + len2;
+
+        out.pair_pos1.pair_sets.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            std::vector<PairValue> set;
+            const size_t set_at = offsets->get(i).value();
+            if (set_at < data.size()) {
+                const auto set_data = data.subspan(set_at);
+                if (const auto count = Uints::at(set_data, 0, 1, 2); count.has_value()) {
+                    const size_t m = count->get(0).value();
+                    if (2 + m * record_len <= set_data.size()) {
+                        set.reserve(m);
+                        for (size_t k = 0; k < m; ++k) {
+                            const size_t at = 2 + k * record_len;
+                            PairValue pair;
+                            pair.second = uint16_t((uint16_t(set_data[at]) << 8) |
+                                                   uint16_t(set_data[at + 1]));
+                            pair.value1 = ValueRecord{set_data, at + 2, f1};
+                            pair.value2 = ValueRecord{set_data, at + 2 + len1, f2};
+                            set.push_back(std::move(pair));
+                        }
+                    }
+                }
+            }
+            out.pair_pos1.pair_sets.push_back(std::move(set));
+        }
+        return true;
+    }
+
+    if (format->get(0).value() == 2) {
+        const auto cd1 = Uints::at(data, 8, 1, 2);
+        const auto cd2 = Uints::at(data, 10, 1, 2);
+        const auto c1 = Uints::at(data, 12, 1, 2);
+        const auto c2 = Uints::at(data, 14, 1, 2);
+        if (!cd1.has_value() || !cd2.has_value() || !c1.has_value() || !c2.has_value()) {
+            return false;
+        }
+
+        out.kind = SubtableKind::PairPos2;
+        out.coverage = Coverage::new_(data.subspan(cov_at));
+        if (out.coverage.is_none()) return false;
+
+        const size_t cd1_at = cd1->get(0).value();
+        const size_t cd2_at = cd2->get(0).value();
+        if (cd1_at != 0 && cd1_at < data.size()) {
+            out.pair_pos2.class_def1 = ClassDef::new_(data.subspan(cd1_at));
+        }
+        if (cd2_at != 0 && cd2_at < data.size()) {
+            out.pair_pos2.class_def2 = ClassDef::new_(data.subspan(cd2_at));
+        }
+        out.pair_pos2.class1_count = uint16_t(c1->get(0).value());
+        out.pair_pos2.class2_count = uint16_t(c2->get(0).value());
+        out.pair_pos2.format1 = uint16_t(vf1->get(0).value());
+        out.pair_pos2.format2 = uint16_t(vf2->get(0).value());
+        out.pair_pos2.matrix_offset = 16;
+
+        const size_t record_len = ValueRecord{{}, 0, out.pair_pos2.format1}.byte_len() +
+                                  ValueRecord{{}, 0, out.pair_pos2.format2}.byte_len();
+        const size_t needed = 16 + size_t(out.pair_pos2.class1_count) *
+                                       size_t(out.pair_pos2.class2_count) * record_len;
+        if (needed <= data.size()) {
+            out.pair_pos2.matrix.assign(data.begin() + 16, data.begin() + needed);
+        }
+        return true;
+    }
+    return false;
+}
+
 /// Fills `out.digest` from the subtable's coverage, as `finish` does.
 void fill_digest_from_coverage(CachedSubtable& out) {
     for (uint16_t glyph : out.coverage.glyphs) out.digest.add(glyph);
@@ -473,6 +641,11 @@ bool CachedSubtable::apply(ApplyContext& ctx, uint32_t index) const {
             return apply_single_pos1(ctx);
         case SubtableKind::SinglePos2:
             return apply_single_pos2(ctx, index);
+        case SubtableKind::PairPos1:
+        case SubtableKind::PairPos2:
+            // Pair subtables are driven through `apply_with_second`, which owns
+            // the shared second-glyph search.
+            return false;
     }
     return false;
 }
@@ -673,7 +846,20 @@ bool CachedSubtable::apply_one_ligature(ApplyContext& ctx, const Ligature& lig) 
 }
 
 std::optional<bool> CachedLookup::apply(ApplyContext& ctx, bool /*use_hot_subtable_cache*/) const {
-    // Port of `walk_each`: subtables in turn, first hit wins.
+    // Port of `walk_sharing_second_glyph` when any subtable adjusts pairs: the
+    // second glyph is searched once and shared. Otherwise `walk_each`.
+    bool has_pair = false;
+    for (const CachedSubtable& subtable : subtables) {
+        if (subtable.kind == SubtableKind::PairPos1 || subtable.kind == SubtableKind::PairPos2) {
+            has_pair = true;
+            break;
+        }
+    }
+    if (has_pair) {
+        SecondGlyph second;
+        return apply_with_second(ctx, second);
+    }
+
     const GlyphInfo* cur = ctx.buffer->cur(0);
     if (!cur) return std::nullopt;
     const uint32_t glyph = cur->glyph_id;
@@ -686,6 +872,92 @@ std::optional<bool> CachedLookup::apply(ApplyContext& ctx, bool /*use_hot_subtab
         if (!ctx.buffer->allocation_successful()) return std::nullopt;
     }
     return std::nullopt;
+}
+
+std::optional<bool> CachedLookup::apply_with_second(ApplyContext& ctx,
+                                                    SecondGlyph& second) const {
+    const GlyphInfo* cur = ctx.buffer->cur(0);
+    if (!cur) return std::nullopt;
+    const uint32_t glyph = cur->glyph_id;
+
+    for (const CachedSubtable& subtable : subtables) {
+        if (!subtable.digest.may_have(glyph)) continue;
+        const auto index = subtable.coverage_index(glyph);
+        if (!index.has_value()) continue;
+
+        const bool ok = (subtable.kind == SubtableKind::PairPos1)
+                            ? subtable.apply_pair_pos1(ctx, *index, second)
+                        : (subtable.kind == SubtableKind::PairPos2)
+                            ? subtable.apply_pair_pos2(ctx, second)
+                            : subtable.apply(ctx, *index);
+        if (ok) return true;
+        if (!ctx.buffer->allocation_successful()) return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+bool CachedSubtable::apply_pair_pos1(ApplyContext& ctx, uint32_t index,
+                                     SecondGlyph& second) const {
+    if (index >= pair_pos1.pair_sets.size()) return false;
+
+    search_second_glyph(ctx, second);
+    const auto resolved = resolve_second_glyph(ctx, second);
+    if (!resolved.has_value()) return false;
+    const auto [second_index, buf_idx, second_glyph] = *resolved;
+
+    const std::vector<PairValue>& set = pair_pos1.pair_sets[index];
+    // Binary search by second glyph, as the pair set is sorted.
+    size_t lo = 0;
+    size_t hi = set.size();
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (set[mid].second < second_glyph) {
+            lo = mid + 1;
+        } else if (set[mid].second > second_glyph) {
+            hi = mid;
+        } else {
+            const PairValue& pair = set[mid];
+            return apply_pair(ctx, second_index, buf_idx, pair.value1, pair.value2);
+        }
+    }
+    // The same hazard the digest reports, found the long way.
+    ctx.buffer->unsafe_to_concat(ctx.buffer->idx(), second_index + 1);
+    return false;
+}
+
+bool CachedSubtable::apply_pair_pos2(ApplyContext& ctx, SecondGlyph& second) const {
+    const GlyphInfo* cur = ctx.buffer->cur(0);
+    if (!cur) return false;
+    const uint32_t first = cur->glyph_id;
+
+    search_second_glyph(ctx, second);
+    const auto resolved = resolve_second_glyph(ctx, second);
+    if (!resolved.has_value()) return false;
+    const auto [second_index, buf_idx, second_glyph] = *resolved;
+
+    const uint32_t class1 = pair_pos2.class_def1.get(first);
+    const uint32_t class2 = pair_pos2.class_def2.get(second_glyph);
+    // Classes past 16 bits are outside any matrix.
+    if (((class1 | class2) >> 16) != 0) {
+        ctx.buffer->unsafe_to_concat(ctx.buffer->idx(), second_index + 1);
+        return false;
+    }
+    if (class1 >= pair_pos2.class1_count || class2 >= pair_pos2.class2_count) {
+        return false;
+    }
+
+    const size_t len1 = ValueRecord{{}, 0, pair_pos2.format1}.byte_len();
+    const size_t len2 = ValueRecord{{}, 0, pair_pos2.format2}.byte_len();
+    const size_t record_len = len1 + len2;
+    const size_t at = (size_t(class1) * pair_pos2.class2_count + class2) * record_len;
+    if (at + record_len > pair_pos2.matrix.size()) {
+        ctx.buffer->unsafe_to_concat(ctx.buffer->idx(), second_index + 1);
+        return false;
+    }
+
+    const ValueRecord value1{pair_pos2.matrix, at, pair_pos2.format1};
+    const ValueRecord value2{pair_pos2.matrix, at + len1, pair_pos2.format2};
+    return apply_pair(ctx, second_index, buf_idx, value1, value2);
 }
 
 std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index, bool is_subst) {
@@ -745,6 +1017,7 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
                 cached.is_reversed = true;
             }
             if (!is_subst && real_type == 1) ok = read_single_pos(inner, subtable);
+            if (!is_subst && real_type == 2) ok = read_pair_pos(inner, subtable);
         } else if (is_subst && lookup->lookup_type == 1) {
             ok = read_single_subst(data, subtable);
         } else if (is_subst && lookup->lookup_type == 2) {
@@ -757,6 +1030,8 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             ok = read_reverse_chain_subst(data, subtable);
         } else if (!is_subst && lookup->lookup_type == 1) {
             ok = read_single_pos(data, subtable);
+        } else if (!is_subst && lookup->lookup_type == 2) {
+            ok = read_pair_pos(data, subtable);
         }
 
         if (!ok) continue;
