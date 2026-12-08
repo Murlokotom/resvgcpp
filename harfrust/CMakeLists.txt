@@ -65,6 +65,8 @@ set(_harfrust_ported_sources
   src/ot/lookup/gsub.cpp
   src/ot/lookup/gpos.cpp
   src/ot/lookup/context.cpp
+  src/ot/shaper/mod.cpp
+  src/ot/shaper/hebrew.cpp
   src/ot/gpos/mod.cpp
 )
 

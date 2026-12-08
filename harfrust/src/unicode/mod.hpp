@@ -288,6 +288,57 @@ inline constexpr uint8_t IotaSubscript = 240;
 inline constexpr uint8_t Invalid = 255;
 } // namespace combining_class_codes
 
+/// Port of the `modified_combining_class` constants module.
+///
+/// These are the *permuted* classes that `modified_combining_class` returns, not
+/// the raw Unicode ones: Hebrew and Arabic marks are reordered so they sort the
+/// way the SBL Hebrew and Arabic shaping rules expect. The shapers compare
+/// against these values, so the numbers matter.
+namespace modified_combining_class {
+inline constexpr uint8_t CCC10 = 22;  // sheva
+inline constexpr uint8_t CCC11 = 15;  // hataf segol
+inline constexpr uint8_t CCC12 = 16;  // hataf patah
+inline constexpr uint8_t CCC13 = 17;  // hataf qamats
+inline constexpr uint8_t CCC14 = 23;  // hiriq
+inline constexpr uint8_t CCC15 = 18;  // tsere
+inline constexpr uint8_t CCC16 = 19;  // segol
+inline constexpr uint8_t CCC17 = 20;  // patah
+inline constexpr uint8_t CCC18 = 21;  // qamats & qamats qatan
+inline constexpr uint8_t CCC19 = 14;  // holam
+inline constexpr uint8_t CCC20 = 24;  // qubuts
+inline constexpr uint8_t CCC21 = 12;  // dagesh
+inline constexpr uint8_t CCC22 = 25;  // meteg
+inline constexpr uint8_t CCC23 = 13;  // rafe
+inline constexpr uint8_t CCC24 = 10;  // shin dot
+inline constexpr uint8_t CCC25 = 11;  // sin dot
+inline constexpr uint8_t CCC26 = 26;  // point varika
+
+inline constexpr uint8_t CCC27 = 28;  // fathatan
+inline constexpr uint8_t CCC28 = 29;  // dammatan
+inline constexpr uint8_t CCC29 = 30;  // kasratan
+inline constexpr uint8_t CCC30 = 31;  // fatha
+inline constexpr uint8_t CCC31 = 32;  // damma
+inline constexpr uint8_t CCC32 = 33;  // kasra
+inline constexpr uint8_t CCC33 = 27;  // shadda
+inline constexpr uint8_t CCC34 = 34;  // sukun
+inline constexpr uint8_t CCC35 = 35;  // superscript alef
+
+inline constexpr uint8_t CCC36 = 36;  // superscript alaph
+
+inline constexpr uint8_t CCC84 = 4;    // Telugu length mark
+inline constexpr uint8_t CCC91 = 5;    // Telugu ai length mark
+
+inline constexpr uint8_t CCC103 = 3;   // Thai sara u / sara uu
+inline constexpr uint8_t CCC107 = 107; // Thai mai *
+
+inline constexpr uint8_t CCC118 = 118; // Lao sign u / sign uu
+inline constexpr uint8_t CCC122 = 122; // Lao mai *
+
+inline constexpr uint8_t CCC129 = 129; // Tibetan sign aa
+inline constexpr uint8_t CCC130 = 132; // Tibetan sign i
+inline constexpr uint8_t CCC132 = 131; // Tibetan sign u
+} // namespace modified_combining_class
+
 // ---- property lookups ----------------------------------------------------
 
 /// Port of `general_category_for` (the `builtin` provider).

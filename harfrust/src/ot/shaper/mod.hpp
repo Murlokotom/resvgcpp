@@ -1,0 +1,116 @@
+// Port of harfrust-0.16.1/src/ot/shaper/mod.rs: the shaper trait and the
+// per-script selection.
+//
+// A "shaper" is a table of optional hooks. `shape()` calls `categorize` to pick
+// one from the script and the font's GSUB script tag, then it drives the hooks
+// at fixed points: collect features while building a plan, preprocess text,
+// decompose/compose during normalisation, set masks, reorder marks, and
+// postprocess glyphs.
+//
+// The port keeps the same table and the same `categorize` order. A hook that is
+// not ported yet is `nullptr`, which `shape()` treats exactly as upstream treats
+// an absent hook — so a script whose shaper is missing still shapes, just with
+// the default behaviour.
+
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+#include "buffer.hpp"
+#include "direction.hpp"
+#include "script.hpp"
+#include "tag.hpp"
+
+namespace harfrust::ot {
+
+/// Port of `NormalizationMode`.
+enum class NormalizationMode : uint8_t {
+    None,
+    Decomposed,
+    /// Never composes base to base.
+    ComposedDiacritics,
+    /// Fully decomposes and recomposes.
+    ComposedDiacriticsNoShortCircuit,
+    Auto,
+};
+
+/// Port of `ZeroWidthMarks`.
+enum class ZeroWidthMarks : uint8_t {
+    None,
+    ByGdefEarly,
+    ByGdefLate,
+};
+
+/// Port of `MAX_COMBINING_MARKS`.
+inline constexpr size_t MAX_COMBINING_MARKS = 32;
+
+/// Port of the `OT_SHAPER_VAR_U8_*` buffer variables (category, auxiliary).
+/// Rust packs them into the second `u32` word; the port spells them out on
+/// `GlyphInfo`, like its other buffer variables.
+/// (Declared in `buffer_glyph.hpp`.)
+
+/// Port of the shaper's two function-pointer types.
+///
+/// C++ deviation: Rust threads a `NormalizeContext` through them, which would
+/// need `ShapePlan` and `ShaperFont` — types the port has not built yet. The
+/// hooks the port actually implements take the buffer; the plan-dependent ones
+/// arrive with `shape()`.
+struct ShapePlan;
+
+using PreprocessTextFn = std::optional<bool> (*)(Buffer& buffer);
+using PostprocessGlyphsFn = void (*)(Buffer& buffer);
+using SetupMasksFn = void (*)(Buffer& buffer);
+using ReorderMarksFn = void (*)(Buffer& buffer, size_t start, size_t end);
+
+/// Port of `OtShaper`.
+///
+/// Only the hooks the port has ported are representable; the rest are omitted
+/// rather than stubbed, so `shape()` cannot silently call a hook that does
+/// nothing. Each field notes the Rust name it mirrors.
+struct OtShaper {
+    /// Rust `collect_features`: None until the planner is ported.
+    /// Rust `override_features`: None until the planner is ported.
+    /// Rust `create_data`: None; the port has no plan data yet.
+    /// Port of `preprocess_text`.
+    PreprocessTextFn preprocess_text = nullptr;
+    /// Port of `postprocess_glyphs`.
+    PostprocessGlyphsFn postprocess_glyphs = nullptr;
+    /// Port of `normalization_preference`.
+    NormalizationMode normalization_preference = NormalizationMode::Auto;
+    /// Rust `decompose`/`compose`: None until normalisation is ported.
+    /// Port of `setup_masks`.
+    SetupMasksFn setup_masks = nullptr;
+    /// Port of `gpos_tag`: a GPOS is applied only if it has this script tag.
+    std::optional<Tag> gpos_tag;
+    /// Port of `reorder_marks`.
+    ReorderMarksFn reorder_marks = nullptr;
+    /// Port of `zero_width_marks`.
+    ZeroWidthMarks zero_width_marks = ZeroWidthMarks::ByGdefLate;
+    /// Port of `fallback_position`.
+    bool fallback_position = true;
+};
+
+/// The shapers the port has ported. Each is declared here and defined in the
+/// file named after its Rust source.
+extern const OtShaper DEFAULT_SHAPER;
+extern const OtShaper HEBREW_SHAPER;
+
+/// Port of `hebrew.rs`'s `compose`: Hebrew presentation-form shaping on top of
+/// Unicode composition.
+///
+/// Rust passes a `NormalizeContext`; the only field it reads is
+/// `plan.has_gpos_mark`, so the port takes that as a parameter instead.
+[[nodiscard]] std::optional<uint32_t> hebrew_compose(uint32_t a, uint32_t b,
+                                                     bool has_gpos_mark);
+
+/// Port of `categorize`: picks the shaper for a script.
+///
+/// `gsub_script` is the script tag the font's GSUB actually selected, which
+/// several branches test: a font designed for `DFLT`/`latn` gets the default
+/// shaper even in a script that has a dedicated one.
+[[nodiscard]] const OtShaper& categorize(Script script, Direction direction,
+                                         std::optional<Tag> gsub_script);
+
+} // namespace harfrust::ot
