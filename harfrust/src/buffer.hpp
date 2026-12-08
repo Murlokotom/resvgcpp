@@ -160,6 +160,8 @@ public:
     /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE`.
     static constexpr uint32_t SCRATCH_FLAG_HAS_BROKEN_SYLLABLE =
         scratch_flags::HAS_BROKEN_SYLLABLE;
+    /// Port of `HB_BUFFER_SCRATCH_FLAG_ARABIC_HAS_STCH`.
+    static constexpr uint32_t SCRATCH_FLAG_ARABIC_HAS_STCH = scratch_flags::ARABIC_HAS_STCH;
 
     /// Port of `digest`: a Bloom filter of the glyphs the buffer holds, which
     /// lookups use to skip work. `shape()` fills it in before GSUB.

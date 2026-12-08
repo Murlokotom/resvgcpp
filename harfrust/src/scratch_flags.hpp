@@ -21,4 +21,8 @@ inline constexpr uint32_t HAS_CONTINUATIONS = 0x00000080;
 inline constexpr uint32_t HAS_FRACTION_SLASH = 0x00000100;
 inline constexpr uint32_t HAS_BROKEN_SYLLABLE = 0x00000200;
 
+/// Port of `HB_BUFFER_SCRATCH_FLAG_SHAPER0`, reserved for a shaper's own use.
+/// Arabic uses it to remember that `stch` produced stretch tiles.
+inline constexpr uint32_t ARABIC_HAS_STCH = 0x01000000;
+
 } // namespace harfrust::scratch_flags

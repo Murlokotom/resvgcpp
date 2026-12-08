@@ -290,32 +290,52 @@ std::optional<bool> preprocess_text_hangul(Buffer& buffer, const ShaperFont& fon
     return true;
 }
 
-/// Port of `setup_masks_hangul`. The mask array comes from the plan; until the
-/// planner is ported the port cannot look it up, so it is passed in.
-void setup_masks_hangul(Buffer& buffer, const std::array<Mask, 4>& mask_array,
-                        Mask calt_mask) {
+/// Port of `HangulShapePlan`.
+struct HangulShapePlan {
+    /// One mask per `hangul_shaping_feature`: NONE, LJMO, VJMO, TJMO.
+    std::array<Mask, 4> mask_array{};
+    Mask calt_mask = 0;
+};
+
+/// Port of `data_create_hangul`.
+std::shared_ptr<void> hangul_create_data(const harfrust::ShapePlan& plan) {
+    auto out = std::make_shared<HangulShapePlan>();
+    out->mask_array[0] = 0;
+    out->mask_array[1] = plan.ot_map.get_1_mask(harfrust::Tag::from_bytes("ljmo"));
+    out->mask_array[2] = plan.ot_map.get_1_mask(harfrust::Tag::from_bytes("vjmo"));
+    out->mask_array[3] = plan.ot_map.get_1_mask(harfrust::Tag::from_bytes("tjmo"));
+    out->calt_mask = plan.ot_map.get_1_mask(harfrust::Tag::from_bytes("calt"));
+    return out;
+}
+
+/// Port of `setup_masks_hangul`: give each glyph the mask of the jamo feature
+/// `preprocess_text_hangul` assigned it, and keep `calt` away from jamo.
+void setup_masks_hangul(const harfrust::ShapePlan& plan, Buffer& buffer) {
+    const HangulShapePlan& hangul_plan = plan.data_as<HangulShapePlan>();
     auto& infos = buffer.glyph_infos_mut();
     for (auto& info : infos) {
-        info.mask |= mask_array[info.get_hangul_shaping_feature()];
+        info.mask |= hangul_plan.mask_array[info.get_hangul_shaping_feature()];
 
         // Keep 'calt' away from jamo; see `override_features_hangul`.
         const uint32_t u = info.glyph_id;
-        if (is_l(u) || is_v(u) || is_t(u)) info.mask &= ~calt_mask;
+        if (is_l(u) || is_v(u) || is_t(u)) info.mask &= ~hangul_plan.calt_mask;
     }
 }
 
 /// Port of `HANGUL_SHAPER`.
 ///
-/// `collect_features`/`override_features`/`create_data` are absent until the
-/// planner is ported; `preprocess_text` and `setup_masks` are here because they
-/// are what actually changes the glyphs.
+/// `preprocess_text` is dispatched from `shape()` because the hook needs the
+/// font; everything else is the table field upstream has.
 const OtShaper HANGUL_SHAPER{
-    .preprocess_text = nullptr,  // set below: needs the font, see shape()
+    .collect_features = collect_features_hangul,
+    .override_features = override_features_hangul,
+    .create_data = hangul_create_data,
+    .preprocess_text = nullptr,  // the hook needs the font; see shape()
     .postprocess_glyphs = nullptr,
     // A Hangul syllable is already decomposed by this shaper, so Unicode
     // normalisation must not touch it.
     .normalization_preference = NormalizationMode::None,
-    .setup_masks = nullptr,  // needs the plan's mask array
+    .setup_masks = setup_masks_hangul,
     .gpos_tag = std::nullopt,
     .reorder_marks = nullptr,
     .zero_width_marks = ZeroWidthMarks::None,

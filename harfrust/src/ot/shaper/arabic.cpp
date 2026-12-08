@@ -9,6 +9,7 @@
 // post-context join in too, which is what makes a run spliced out of a longer
 // text shape the same as the text would have.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -260,38 +261,80 @@ void mongolian_variation_selectors(Buffer& buffer) {
 namespace {
 
 /// Port of `MODIFIER_COMBINING_MARKS`.
-constexpr std::array<uint32_t, 10> MODIFIER_COMBINING_MARKS = {
-    0x0654, 0x0655, 0x0658, 0x06DC, 0x06E3, 0x06E7, 0x06E8, 0x08CA, 0x08CB, 0x08CD,
-};
+constexpr std::array<uint32_t, 14> MODIFIER_COMBINING_MARKS = {{
+    0x0654,  // ARABIC HAMZA ABOVE
+    0x0655,  // ARABIC HAMZA BELOW
+    0x0658,  // ARABIC MARK NOON GHUNNA
+    0x06DC,  // ARABIC SMALL HIGH SEEN
+    0x06E3,  // ARABIC SMALL LOW SEEN
+    0x06E7,  // ARABIC SMALL HIGH YEH
+    0x06E8,  // ARABIC SMALL HIGH NOON
+    0x08CA,  // ARABIC SMALL HIGH FARSI YEH
+    0x08CB,  // ARABIC SMALL HIGH YEH BARREE WITH TWO DOTS BELOW
+    0x08CD,  // ARABIC SMALL HIGH ZAH
+    0x08CE,  // ARABIC LARGE ROUND DOT ABOVE
+    0x08CF,  // ARABIC LARGE ROUND DOT BELOW
+    0x08D3,  // ARABIC SMALL LOW WAW
+    0x08F3,  // ARABIC SMALL HIGH WAW
+}};
 
-/// Port of `reorder_modifier_combining_marks`.
+/// Port of `MODIFIER_COMBINING_MARKS.contains(&glyph)`.
+[[nodiscard]] bool is_modifier_combining_mark(uint32_t glyph) {
+    return std::find(MODIFIER_COMBINING_MARKS.begin(), MODIFIER_COMBINING_MARKS.end(), glyph) !=
+           MODIFIER_COMBINING_MARKS.end();
+}
+
+/// Port of `reorder_modifier_combining_marks`: move a run of modifier
+/// combining marks to the front of its combining-class block, and renumber the
+/// classes so the sequence stays sorted.
+///
+/// The renumbering (220 -> 22, 230 -> 26) is not cosmetic: the normaliser's
+/// CGJ handling relies on a mark sequence having increasing classes even after
+/// this reordering. Fallback mark positioning folds the small values back.
 void reorder_modifier_combining_marks(Buffer& buffer, size_t start, size_t end) {
     auto& infos = buffer.glyph_infos_mut();
-    if (end > infos.size() || start >= end) return;
+    if (start >= end || end > infos.size()) return;
 
-    for (size_t i = start + 1; i < end; ++i) {
-        // Find the first modifier combining mark in `start..i` that must follow
-        // the mark at `i`.
-        std::optional<size_t> found;
-        for (size_t j = start; j < i; ++j) {
-            const uint32_t a = infos[j].glyph_id;
-            const uint32_t b = infos[i].glyph_id;
-            for (uint32_t m : MODIFIER_COMBINING_MARKS) {
-                if (a == m && b != m) {
-                    found = j;
-                    break;
-                }
+    size_t i = start;
+    for (const uint8_t cc : {uint8_t(220), uint8_t(230)}) {
+        while (i < end && infos[i].modified_combining_class() < cc) i += 1;
+        if (i == end) break;
+        if (infos[i].modified_combining_class() > cc) continue;
+
+        size_t j = i;
+        while (j < end) {
+            const GlyphInfo& info = infos[j];
+            if (info.modified_combining_class() != cc ||
+                !is_modifier_combining_mark(info.glyph_id)) {
+                break;
             }
-            if (found.has_value()) break;
+            j += 1;
         }
-        if (!found.has_value()) continue;
 
-        buffer.merge_clusters(*found, i + 1);
+        if (i == j) continue;
+
+        // Shift it! `rotate_left(i - start)` over `start..j`.
+        buffer.merge_clusters(start, j);
         auto& out = buffer.glyph_infos_mut();
-        // `out[found..=i].rotate_right(1)`
-        const GlyphInfo last = out[i];
-        for (size_t k = i; k > *found; --k) out[k] = out[k - 1];
-        out[*found] = last;
+        if (j > out.size()) return;
+        std::rotate(out.begin() + static_cast<ptrdiff_t>(start),
+                    out.begin() + static_cast<ptrdiff_t>(i),
+                    out.begin() + static_cast<ptrdiff_t>(j));
+
+        // Renumber CC such that the reordered sequence is still sorted.
+        //
+        // 22 and 26 are chosen because they are smaller than all Arabic
+        // categories, and are folded back to 220/230 respectively during
+        // fallback mark positioning.
+        const size_t new_start = start + j - i;
+        const uint8_t new_cc = cc == 220 ? unicode::modified_combining_class::CCC22
+                                         : unicode::modified_combining_class::CCC26;
+        for (size_t k = start; k < new_start; ++k) {
+            out[k].set_modified_combining_class(new_cc);
+        }
+
+        start = new_start;
+        i = j;
     }
 }
 
@@ -300,6 +343,34 @@ void reorder_modifier_combining_marks(Buffer& buffer, size_t start, size_t end) 
 /// Port of `reorder_marks_arabic`.
 void reorder_marks_arabic(Buffer& buffer, size_t start, size_t end) {
     reorder_modifier_combining_marks(buffer, start, end);
+}
+
+/// Port of `deallocate_buffer_var`: the shaping action is not needed after the
+/// joining features have been applied.
+std::optional<bool> deallocate_buffer_var(const harfrust::ShapePlan& /*plan*/,
+                                          const ShaperFont& /*font*/, Buffer& /*buffer*/) {
+    return false;
+}
+
+/// Port of `record_stch`: after `stch` ran, anything that multiplied is a
+/// stretch tile, and how it stretches depends on whether it multiplied into an
+/// odd or even count of components.
+std::optional<bool> record_stch(const harfrust::ShapePlan& plan, const ShaperFont& /*font*/,
+                                Buffer& buffer) {
+    if (plan.data == nullptr) return false;
+
+    bool has_stch = false;
+    for (GlyphInfo& info : buffer.info_slice_mut()) {
+        if (info.multiplied()) {
+            const uint8_t comp = (info.lig_comp() % 2 != 0) ? arabic_action::STRETCHING_REPEATING
+                                                            : arabic_action::STRETCHING_FIXED;
+            info.set_arabic_shaping_action(comp);
+            has_stch = true;
+        }
+    }
+
+    if (has_stch) buffer.or_scratch_flags(Buffer::SCRATCH_FLAG_ARABIC_HAS_STCH);
+    return false;
 }
 
 /// Port of `ARABIC_FEATURES`.
@@ -326,6 +397,11 @@ void collect_features_arabic(void* planner_ptr) {
     ShapePlanner& planner = *static_cast<ShapePlanner*>(planner_ptr);
     using namespace feature_flags;
 
+    // `stch` is enabled first, and a pause records what it stretched: the
+    // subtending marks use it as well as Syriac, so it is generic.
+    planner.ot_map.enable_feature(harfrust::Tag::from_bytes("stch"), F_NONE, 1);
+    planner.ot_map.add_gsub_pause(reinterpret_cast<void*>(record_stch));
+
     planner.ot_map
         .enable_feature(harfrust::Tag::from_bytes("ccmp"), F_MANUAL_ZWJ, 1);
     planner.ot_map
@@ -341,11 +417,19 @@ void collect_features_arabic(void* planner_ptr) {
         planner.ot_map.add_feature(feature, F_MANUAL_ZWJ | flags, 1);
         planner.ot_map.add_gsub_pause(nullptr);
     }
+    planner.ot_map.add_gsub_pause(reinterpret_cast<void*>(deallocate_buffer_var));
 
     // Unicode says a ZWNJ means "don't ligate"; in Arabic a ZWJ should too, so
     // the ligating features run as MANUAL_ZWJ.
     planner.ot_map
         .enable_feature(harfrust::Tag::from_bytes("rlig"), F_MANUAL_ZWJ | F_HAS_FALLBACK, 1);
+
+    if (planner.script.has_value() && *planner.script == Script::ARABIC) {
+        // The Syriac fallback shaper is not ported; for an Arabic run the
+        // pause is where that fallback would run, and its plan is what decides
+        // whether it does anything.
+        planner.ot_map.add_gsub_pause(nullptr);
+    }
 
     planner.ot_map
         .enable_feature(harfrust::Tag::from_bytes("calt"), F_MANUAL_ZWJ, 1);
@@ -393,11 +477,11 @@ void setup_masks_arabic(const harfrust::ShapePlan& plan, Buffer& buffer) {
 
 /// Port of `ARABIC_SHAPER`.
 ///
-/// `setup_masks` is `setup_masks_inner`, which runs the joining machine and
-/// gives each glyph the mask of the form it took — the same point in the
-/// pipeline upstream uses. `create_data` (the Syriac fallback plan), the `stch`
-/// postprocess and `reorder_marks` are not ported; they stay absent so `shape()`
-/// cannot call a hook that does nothing.
+/// `setup_masks` runs the joining machine and gives each glyph the mask of the
+/// form it took; `reorder_marks` moves modifier combining marks to the front of
+/// their class block. `create_data` (the Syriac fallback plan) and the `stch`
+/// postprocess are not ported; they stay absent so `shape()` cannot call a hook
+/// that does nothing.
 const OtShaper ARABIC_SHAPER{
     .collect_features = collect_features_arabic,
     .override_features = nullptr,
@@ -406,7 +490,7 @@ const OtShaper ARABIC_SHAPER{
     .normalization_preference = NormalizationMode::Auto,
     .setup_masks = setup_masks_arabic,
     .gpos_tag = std::nullopt,
-    .reorder_marks = nullptr,
+    .reorder_marks = reorder_marks_arabic,
     .zero_width_marks = ZeroWidthMarks::ByGdefLate,
     .fallback_position = true,
 };
