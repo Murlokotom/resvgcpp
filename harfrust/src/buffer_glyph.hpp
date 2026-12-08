@@ -191,6 +191,13 @@ struct GlyphInfo {
     /// `OT_SHAPER_VAR_U8_AUXILIARY_VAR` (u8, word 2, index 3). Holds which jamo
     /// class the glyph is, so `setup_masks` can pick `ljmo`/`vjmo`/`tjmo`.
     uint8_t hangul_shaping_feature = 0;
+    /// Port of `INDIC_CATEGORY_VAR` (an alias of the shared auxiliary u8). The
+    /// Indic shaper keeps the syllable category here; no run is both Indic and
+    /// Arabic, so upstream they share the byte.
+    uint8_t indic_category = 0;
+    /// Port of `INDIC_POSITION_VAR` (the category byte's high nibble and a
+    /// second byte in Rust's packing; a named field here).
+    uint8_t indic_position = 0;
     /// Port of `ARABIC_SHAPING_ACTION_VAR`, the *same* alias: upstream the
     /// Arabic and Hangul shapers share one byte because no run is both. The
     /// port keeps two names for the same storage requirement and documents it,
@@ -218,6 +225,12 @@ struct GlyphInfo {
     /// Port of the `arabic_shaping_action` accessor pair.
     [[nodiscard]] uint8_t get_arabic_shaping_action() const { return arabic_shaping_action; }
     void set_arabic_shaping_action(uint8_t v) { arabic_shaping_action = v; }
+    /// Port of the `indic_category` accessor pair.
+    [[nodiscard]] uint8_t get_indic_category() const { return indic_category; }
+    void set_indic_category(uint8_t v) { indic_category = v; }
+    /// Port of the `indic_position` accessor pair.
+    [[nodiscard]] uint8_t get_indic_position() const { return indic_position; }
+    void set_indic_position(uint8_t v) { indic_position = v; }
 
     // ---- glyph flags (port of `GlyphInfo::flags` and friends) ------------
 

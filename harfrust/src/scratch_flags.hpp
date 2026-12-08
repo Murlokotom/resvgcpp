@@ -19,5 +19,6 @@ inline constexpr uint32_t HAS_CGJ = 0x00000020;
 inline constexpr uint32_t HAS_VARIATION_SELECTOR_FALLBACK = 0x00000040;
 inline constexpr uint32_t HAS_CONTINUATIONS = 0x00000080;
 inline constexpr uint32_t HAS_FRACTION_SLASH = 0x00000100;
+inline constexpr uint32_t HAS_BROKEN_SYLLABLE = 0x00000200;
 
 } // namespace harfrust::scratch_flags

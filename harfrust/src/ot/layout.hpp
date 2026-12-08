@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "types.hpp"
@@ -92,6 +93,38 @@ struct Lookup {
     /// Where this Lookup starts in the table, so `offset + subtable_offsets[i]`
     /// is an absolute position.
     size_t offset = 0;
+};
+
+/// Port of `MAX_SYLLABLE_LOOKAHEAD`: how far past a match a syllable scanner
+/// reads before it starts consulting the memo.
+inline constexpr size_t MAX_SYLLABLE_LOOKAHEAD = 64;
+
+/// Port of `SyllableLookaheadMemo`.
+///
+/// A syllable scanner reads a token, fails to match, rewinds and reads the
+/// identical token again; on a run of joiners that is quadratic. The memo
+/// records the `(state, token start)` pairs already scanned so a doomed revisit
+/// can be cut short. Ordinary text never reads more than a few characters past
+/// a match, so the vector stays empty.
+class SyllableLookaheadMemo {
+public:
+    /// Port of `SyllableLookaheadMemo::new`.
+    static SyllableLookaheadMemo new_() { return SyllableLookaheadMemo{}; }
+
+    /// Port of `is_doomed_revisit`.
+    [[nodiscard]] bool is_doomed_revisit(size_t p, size_t ts, uint32_t cs, size_t len) {
+        if (seen_.empty()) seen_.assign(len, {UINT32_MAX, 0u});
+        if (p >= seen_.size()) return false;
+        auto& entry = seen_[p];
+        const uint32_t state = cs;
+        const uint32_t start = uint32_t(ts);
+        if (entry.first == state && entry.second < start) return true;
+        entry = {state, start};
+        return false;
+    }
+
+private:
+    std::vector<std::pair<uint32_t, uint32_t>> seen_;
 };
 
 /// The parsed GSUB or GPOS header, with every list it points at.
