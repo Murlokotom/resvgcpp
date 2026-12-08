@@ -14,7 +14,7 @@ namespace {
 
 /// Port of `reorder_marks_hebrew`: swaps a meteg/below mark before a
 /// patach/qamats + sheva/hiriq pair.
-void reorder_marks_hebrew(Buffer& buffer, size_t start, size_t end) {
+void reorder_marks_hebrew_impl(Buffer& buffer, size_t start, size_t end) {
     const auto& infos = buffer.glyph_infos();
     if (start >= infos.size() || end > infos.size() || end < start + 3) return;
 
@@ -89,6 +89,13 @@ constexpr std::array<uint32_t, 27> S_DAGESH_FORMS = {
 
 } // namespace
 
+/// Port of `reorder_marks_hebrew`, exposed at namespace scope. The definition
+/// above is file-local because only `HEBREW_SHAPER` names it, and `shape()`
+/// needs the same hook for `normalize()`'s mark reordering, so this forwards.
+void reorder_marks_hebrew(Buffer& buffer, size_t start, size_t end) {
+    reorder_marks_hebrew_impl(buffer, start, end);
+}
+
 /// Port of `compose`.
 ///
 /// The port exposes it as a free function because `NormalizeContext` (which
@@ -151,7 +158,7 @@ const OtShaper HEBREW_SHAPER{
     .normalization_preference = NormalizationMode::Auto,
     .setup_masks = nullptr,
     .gpos_tag = tag_from_bytes('h', 'e', 'b', 'r'),
-    .reorder_marks = reorder_marks_hebrew,
+    .reorder_marks = reorder_marks_hebrew_impl,
     .zero_width_marks = ZeroWidthMarks::ByGdefLate,
     .fallback_position = true,
 };

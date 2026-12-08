@@ -221,6 +221,8 @@ bool is_default_ignorable(uint32_t ch) {
 }
 
 std::optional<Codepoint> vertical(uint32_t c) {
+    // Port of `CharExt::vertical`. The crate hard-codes the table rather than
+    // reading `VerticalOrientation.txt`; this is that list.
     switch (c >> 8) {
         case 0x20:
             switch (c) {
@@ -251,10 +253,7 @@ std::optional<Codepoint> vertical(uint32_t c) {
                 default: return std::nullopt;
             }
         case 0xfe:
-            switch (c) {
-                case 0xfe4f: return 0xfe34;  // WAVY LOW LINE
-                default: return std::nullopt;
-            }
+            return c == 0xfe4f ? std::optional<Codepoint>(0xfe34) : std::nullopt;  // WAVY LOW LINE
         case 0xff:
             switch (c) {
                 case 0xff01: return 0xfe15;  // FULLWIDTH EXCLAMATION MARK
@@ -279,3 +278,4 @@ std::optional<Codepoint> vertical(uint32_t c) {
 
 } // namespace unicode
 } // namespace harfrust
+

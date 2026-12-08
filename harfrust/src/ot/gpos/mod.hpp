@@ -48,6 +48,11 @@ void propagate_attachment_offsets(std::vector<GlyphPosition>& pos,
                                   size_t len, size_t i, Direction direction,
                                   size_t nesting_level);
 
+/// Port of `position_finish_advances`: upstream it is empty (a hook kept for
+/// symmetry with `position_finish_offsets`), and the port keeps it so the call
+/// order in `shape()` matches.
+void position_finish_advances(Buffer& buffer);
+
 /// Port of `position_finish_offsets`: applies every recorded attachment.
 void position_finish_offsets(Buffer& buffer);
 

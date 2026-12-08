@@ -23,6 +23,7 @@
 
 #include "buffer_glyph.hpp"
 #include "scratch_flags.hpp"
+#include "set_digest.hpp"
 #include "direction.hpp"
 #include "language.hpp"
 #include "ot/map.hpp"
@@ -154,8 +155,21 @@ public:
     /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_FRACTION_SLASH`.
     static constexpr uint32_t SCRATCH_FLAG_HAS_FRACTION_SLASH = scratch_flags::HAS_FRACTION_SLASH;
 
+    /// Port of `digest`: a Bloom filter of the glyphs the buffer holds, which
+    /// lookups use to skip work. `shape()` fills it in before GSUB.
+    SetDigest digest;
+
+    /// Port of `update_digest`.
+    void update_digest() {
+        digest = SetDigest();
+        for (size_t i = 0; i < len_ && i < info_.size(); ++i) digest.add(info_[i].glyph_id);
+    }
+
     /// Port of `scratch_flags`.
     [[nodiscard]] uint32_t scratch_flags() const { return scratch_flags_; }
+    /// Port of the `&mut buffer.scratch_flags` that `init_unicode_props` takes:
+    /// a reference to the field, so the callee can raise flags.
+    [[nodiscard]] uint32_t& scratch_flags_ref() { return scratch_flags_; }
     void set_scratch_flags(uint32_t v) { scratch_flags_ = v; }
     void or_scratch_flags(uint32_t v) { scratch_flags_ |= v; }
 
@@ -441,6 +455,14 @@ public:
         reverse_range(start, i);
         reverse();
     }
+    /// Port of `reverse_graphemes`: reverses each grapheme, then the run.
+    void reverse_graphemes() {
+        const auto grapheme_group = [](const GlyphInfo& /*a*/, const GlyphInfo& b) {
+            return b.is_continuation();
+        };
+        reverse_groups(grapheme_group, false);
+    }
+
     /// Port of `cluster_level`. Only the default level is used so far; the
     /// field exists because `merge_grapheme_clusters` and `reverse_graphemes`
     /// branch on it.

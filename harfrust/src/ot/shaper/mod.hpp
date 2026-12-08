@@ -58,8 +58,6 @@ inline constexpr size_t MAX_COMBINING_MARKS = 32;
 /// need `ShapePlan` and `ShaperFont` — types the port has not built yet. The
 /// hooks the port actually implements take the buffer; the plan-dependent ones
 /// arrive with `shape()`.
-struct ShapePlan;
-
 /// Port of `collect_features` / `override_features`: the hooks that add
 /// features to a plan's map.
 ///

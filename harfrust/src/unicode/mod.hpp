@@ -352,6 +352,10 @@ inline constexpr uint8_t CCC132 = 131; // Tibetan sign u
 /// Port of `script_for`.
 [[nodiscard]] inline Script script_for(uint32_t c) { return ucd_sc_map[ucd_sc(c)]; }
 
+/// Port of `CharExt::vertical`: the vertical presentation form of a character,
+/// where Unicode gives one.
+[[nodiscard]] std::optional<uint32_t> vertical_for(uint32_t c);
+
 /// Port of `mirroring_for`.
 [[nodiscard]] inline std::optional<Codepoint> mirroring_for(uint32_t c) {
     const int32_t delta = ucd_bmg(c);

@@ -67,6 +67,7 @@ set(_harfrust_ported_sources
   src/ot/lookup/gsub.cpp
   src/ot/lookup/gpos.cpp
   src/ot/lookup/context.cpp
+  src/ot/gsub/mod.cpp
   src/ot/shaper/mod.cpp
   src/ot/shaper/hebrew.cpp
   src/ot/shaper/hangul.cpp
@@ -77,6 +78,7 @@ set(_harfrust_ported_sources
   src/fallback.cpp
   src/plan.cpp
   src/planner.cpp
+  src/shape.cpp
   src/ot/gpos/mod.cpp
 )
 

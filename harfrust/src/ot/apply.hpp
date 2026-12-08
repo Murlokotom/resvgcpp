@@ -47,6 +47,7 @@ enum class MaySkip { No, Yes, Maybe };
 /// glyph-id comparison or a closure that consults the font.
 using MatchFn = std::function<bool(GlyphInfo&, uint32_t)>;
 
+
 /// Port of `LayoutData`: the read-only data one shaping run resolves.
 struct LayoutData {
     const OtData* ot = nullptr;

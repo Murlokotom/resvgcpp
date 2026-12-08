@@ -32,6 +32,11 @@ namespace harfrust {
 /// parser nor a `trak` table reader, and no corpus font has either, so the two
 /// are absent rather than stubbed. Every place upstream reads them is a branch
 /// that cannot be taken without them.
+///
+/// C++ deviation: `ot::apply.hpp` declares the same Rust struct under
+/// `namespace ot`, where `ApplyContext` lives. They stay two types because
+/// `apply.hpp` includes `buffer.hpp`, which cannot include this header; the
+/// GSUB/GPOS pass converts at its one entry point.
 struct LayoutData {
     const ot::OtData* ot = nullptr;
     uint16_t units_per_em = 1000;

@@ -135,6 +135,10 @@ void propagate_attachment_offsets(std::vector<GlyphPosition>& pos,
     pos[i] = this_pos;
 }
 
+void position_finish_advances(Buffer& /*buffer*/) {
+    // Empty upstream: the comment there is `//buffer.assert_gsubgpos_vars();`.
+}
+
 void position_finish_offsets(Buffer& buffer) {
     const size_t len = buffer.len();
     const Direction direction = buffer.direction();
