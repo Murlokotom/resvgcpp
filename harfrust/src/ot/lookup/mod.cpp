@@ -7,6 +7,9 @@
 // wins. The port keeps that shape so the pass loops read like upstream.
 
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "ot/lookup/lookup.hpp"
 
 namespace harfrust::ot {

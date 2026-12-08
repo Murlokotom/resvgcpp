@@ -6,6 +6,9 @@
 
 #include "ot/apply.hpp"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include <algorithm>
 
 namespace harfrust::ot {
