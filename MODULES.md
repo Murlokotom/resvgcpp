@@ -162,30 +162,29 @@ Source: crate `harfrust` 0.16.1.
   units (`hb_font_set_scale(upem, upem)`), which is exactly what
   `harfrust::Scale::default()` does. Clusters are byte offsets because it uses
   `hb_buffer_add_utf8`.
-* `PORTED` (**in progress**). The in-tree C++ port of `harfrust`, same
-  `harfrust::` API, no external shaping library. Done so far: tags, scripts,
-  directions, features, languages, the Unicode property layer, the Buffer
-  (including its in-place output mode), `SetDigest`, `Scale`, the GSUB/GPOS
-  layout headers, Coverage/ClassDef, `OtData` (GDEF glyph classes and mark sets),
-  all of `ot/apply`'s matcher and application core, the pass loops
-  (`apply_forward`/`apply_backward`/`apply_string`), `CachedLookup` with all
-  five GSUB lookup types and all six GPOS position kinds plus the context
-  kinds, normalisation, the fallback positioner, and the Hebrew, Hangul, Thai
-  and Arabic shapers.
-  Not done: the plan (`planner.rs`, `plan.rs`) and `shape.rs`, so configuring
-  with `PORTED` stops with an explicit error instead of building a library that
-  cannot shape text.
+* `PORTED` (**usable**). The in-tree C++ port of `harfrust`, same
+  `harfrust::` API, no external shaping library. It is the whole crate: tags,
+  scripts, directions, features, languages, the Unicode property layer, the
+  buffer (including its in-place output mode), `SetDigest`, `Scale`, the
+  GSUB/GPOS readers, all five GSUB lookup types and all six GPOS position kinds
+  plus the context kinds, normalisation, the fallback positioner, the Hebrew,
+  Hangul, Thai and Arabic shapers, the feature map, the planner and `shape()`.
+  It renders the corpus identically to the crate except one combining-mark
+  stress case; `PORTING_STATUS.md` has the remaining gaps and their evidence.
 
 **Two CMake targets** because both backends define the same `harfrust::`
 symbols (that is the point of a drop-in backend) and cannot share a library:
 
-* `harfrust` — the one a consumer links; currently the HarfBuzz shim
-  (`src/lib.cpp`).
+* `harfrust` — the one a consumer links. Its composition follows
+  `RESVGCPP_HARFRUST`: `HARFBUZZ` builds the shim (`src/lib.cpp`) over the
+  system library; `PORTED` builds the same sources as `harfrust-ported` with
+  `RESVGCPP_HARFRUST_PORTED` set, so `lib.hpp` presents the port's own types and
+  no HarfBuzz is linked.
 * `harfrust-ported` — the in-tree port (`src/*.cpp` mirroring the Rust tree),
   always built, with no HarfBuzz dependency. The port's own tests link it
-  directly so they keep running while the consumer target is still the shim.
+  directly.
 
-**Status: linked.** The ported side is filled in stage by stage; see
+**Status: both backends work.** The ported side is filled in stage by stage; see
 `PORTING_PLAN.md` and `PORTING_STATUS.md`.
 
 ## `unicode` (inside `harfrust`)

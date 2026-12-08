@@ -7,8 +7,8 @@
 #             is behaviourally equivalent, the same precedent as linking zlib
 #             for svgz.
 #   PORTED    the in-tree C++ port of harfrust. Same API, no external
-#             dependency; this is the long-term target and is being filled in
-#             stage by stage.
+#             dependency. It renders the whole corpus identically to the crate
+#             except one combining-mark stress case (see PORTING_STATUS.md).
 #
 # The switch is per-backend on purpose: a consumer that already links HarfBuzz
 # should not have to rebuild it from a port, and a consumer that wants a single
@@ -20,8 +20,8 @@
 #   harfrust-ported   the in-tree port, always built, no HarfBuzz dependency
 #   harfrust          the backend a consumer links, selected by the option
 #
-# The port's own tests link `harfrust-ported` directly so they keep running
-# while `harfrust` still resolves to the HarfBuzz shim.
+# The port's own tests link `harfrust-ported` directly, so they run whichever
+# backend `harfrust` resolves to.
 
 set(RESVGCPP_HARFRUST "HARFBUZZ" CACHE STRING
   "Text shaping backend: HARFBUZZ (system library) or PORTED (in-tree port)")
