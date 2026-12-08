@@ -8,6 +8,36 @@ The porting process itself (Rust baselines, per-module status, comparison with t
 reference renderer) is tracked in the private porting workspace; this file only
 records what a consumer of the library sees.
 
+## [0.51.0] - 2026-12-08
+
+Tracks upstream resvg v0.51.0. The public C API is unchanged, so this is a
+drop-in replacement for v0.3.0.
+
+### Changed
+
+- **Baseline moved to resvg v0.51.0** (`b923c756`), up from 0.50.0 + 19 commits.
+  The rendered output for the corpus is unchanged.
+
+### Fixed
+
+- **`clip-path` referencing a non-`<clipPath>` element** (upstream `003d2fe6`).
+  The check moved from the start of `clippath::convert` to the reference itself,
+  so a `clip-path` on a shape or group with no own `<clipPath>` resolves
+  correctly, and a dangling reference to any other element is ignored instead of
+  invalidating the whole clip.
+- **Hidden shapes no longer contribute to `objectBoundingBox` clip bounds**
+  (upstream `bb15b793`). A shape with `visibility: hidden` inside a `<clipPath>`
+  is dropped before any paint is resolved, so it cannot enlarge the bounding box
+  the clip is scaled against.
+
+### Corpus
+
+- Three new upstream tests vendored:
+  `masking/clipPath/clip-path-on-children-referencing-a-non-clipPath-element`,
+  `...-on-self-referencing-a-non-clipPath-element` and
+  `reference-to-a-non-clipPath-element`. 1679 renderable documents, all
+  pixel-identical at tolerance 0.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

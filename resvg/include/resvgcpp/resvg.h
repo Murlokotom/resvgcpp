@@ -19,9 +19,9 @@
 #include <stdint.h>
 
 #define RESVG_MAJOR_VERSION 0
-#define RESVG_MINOR_VERSION 3
+#define RESVG_MINOR_VERSION 51
 #define RESVG_PATCH_VERSION 0
-#define RESVG_VERSION "0.3.0"
+#define RESVG_VERSION "0.51.0"
 
 /**
  * @brief List of possible errors.

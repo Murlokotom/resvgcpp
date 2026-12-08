@@ -192,7 +192,7 @@ Rust crate for the corpus JPEG.
 
 ## `usvg`
 
-Source: crate `usvg` (resvg workspace).
+Source: crate `usvg` (resvg workspace, pinned to the v0.51.0 tag).
 
 Ported: the full document → tree pipeline — `svgtree` (own tree with resolved
 styles), every `parser/*` module (shapes, style, paint servers, clip paths,

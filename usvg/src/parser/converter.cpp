@@ -94,16 +94,24 @@ static void convert_path_node(const svgtree::Node& node, std::shared_ptr<tiny_sk
                               State& state, Cache& cache, Group& parent) {
     if (!data || data->len() < 2) return; // debug_assert in Rust
 
-    bool has_bbox = data->bounds().width() > 0.0f && data->bounds().height() > 0.0f;
-    auto fill = usvg::parser::style::resolve_fill(node, has_bbox, state, cache);
-    auto stroke = usvg::parser::style::resolve_stroke(node, has_bbox, state, cache);
-
+    // v0.51.0 (bb15b793): hidden shapes do not contribute to the bounding box
+    // that an `objectBoundingBox` clip path is resolved against, so they are
+    // dropped before any paint is resolved. The visibility lookup therefore
+    // comes first, unlike in v0.50.
     // visibility default is Visible
     usvg::Visibility visibility = usvg::Visibility::Visible;
     if (auto v = node.find_attribute(svgtree::AId::Visibility)) {
         if (*v == "hidden") visibility = usvg::Visibility::Hidden;
         else if (*v == "collapse") visibility = usvg::Visibility::Collapse;
     }
+    if (state.parent_clip_path != nullptr && visibility != usvg::Visibility::Visible) {
+        return;
+    }
+
+    bool has_bbox = data->bounds().width() > 0.0f && data->bounds().height() > 0.0f;
+    auto fill = usvg::parser::style::resolve_fill(node, has_bbox, state, cache);
+    auto stroke = usvg::parser::style::resolve_stroke(node, has_bbox, state, cache);
+
     bool visible = visibility == usvg::Visibility::Visible;
 
     usvg::ShapeRendering rendering_mode = state.opt->shape_rendering;
@@ -371,8 +379,14 @@ std::shared_ptr<Group> convert_group_with_overrides(const svgtree::Node& node, c
 
     std::shared_ptr<ClipPath> clip_path;
     if (svgtree::Node link = link_attribute(node, svgtree::AId::ClipPath); !link.is_null()) {
-        clip_path = usvg::parser::clippath::convert(link, state, object_bbox, cache);
-        if (!clip_path) return nullptr;
+        // v0.51.0 (003d2fe6): a `clip-path` may only reference a `<clipPath>`.
+        // A dangling reference to anything else is ignored, not an error.
+        if (link.tag_name() != svgtree::EId::ClipPath) {
+            clip_path = nullptr;
+        } else {
+            clip_path = usvg::parser::clippath::convert(link, state, object_bbox, cache);
+            if (!clip_path) return nullptr;
+        }
     }
 
     std::shared_ptr<Mask> mask;

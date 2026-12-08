@@ -96,10 +96,11 @@ std::optional<tiny_skia_path::Transform> resolve_clip_path_transform(const svgtr
 std::shared_ptr<ClipPath> convert(const svgtree::Node& node, const converter::State& state,
                                   const std::function<std::optional<NonZeroRect>()>& object_bbox,
                                   converter::Cache& cache) {
-    // A `clip-path` attribute must reference a `clipPath` element.
-    if (auto tn = node.tag_name(); !tn || *tn != svgtree::EId::ClipPath) {
-        return nullptr;
-    }
+    // v0.51.0 (003d2fe6) removed the up-front `tag_name() != ClipPath` guard:
+    // `convert` is also reached for elements that merely carry a `clip-path`
+    // attribute, and the check now applies to the *reference* instead (below).
+    // Dropping it here is what makes a `clip-path` on a `<g>`/`<rect>` with no
+    // own `<clipPath>` resolve correctly.
 
     // The whole clip path should be ignored when a transform is invalid.
     auto transform_opt = resolve_clip_path_transform(node, state);
@@ -136,19 +137,22 @@ std::shared_ptr<ClipPath> convert(const svgtree::Node& node, const converter::St
 
     // Resolve linked clip path.
     std::shared_ptr<ClipPath> clip_path;
-    // Port of attribute::<SvgNode>(AId::ClipPath): FuncIRI resolution.
+    // Port of `node.attribute::<SvgNode>(AId::ClipPath).filter(|link| ...)`.
+    // v0.51.0 (003d2fe6): the reference must itself be a `<clipPath>`; the
+    // filter drops it *before* the validity check below, so a link to anything
+    // else simply leaves `clip_path` empty instead of invalidating the clip.
     if (auto link_value = node.attribute(svgtree::AId::ClipPath)) {
         auto iri = svgtypes::FuncIRI::from_str(*link_value);
         if (iri.is_ok()) {
             svgtree::Node link = node.document()->element_by_id(iri.unwrap().value);
-            if (!link.is_null()) {
+            if (!link.is_null() && link.tag_name() == svgtree::EId::ClipPath) {
                 clip_path = convert(link, state, object_bbox, cache);
-            }
-        }
 
-        // Linked `clipPath` must be valid.
-        if (!clip_path) {
-            return nullptr;
+                // Linked `clipPath` must be valid.
+                if (!clip_path) {
+                    return nullptr;
+                }
+            }
         }
     }
 
