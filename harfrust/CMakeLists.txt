@@ -1,5 +1,7 @@
 add_library(harfrust
   src/lib.cpp
+  src/script.cpp
+  src/feature.cpp
 )
 
 target_include_directories(harfrust PUBLIC
