@@ -8,6 +8,9 @@
 
 #include "ot/passes.hpp"
 
+#include <cstdio>
+#include <cstdlib>
+
 namespace harfrust::ot {
 
 bool apply_forward(ApplyContext& ctx, const CachedLookup& lookup) {

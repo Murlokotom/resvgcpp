@@ -2,6 +2,9 @@
 
 #include "ot/gpos/mod.hpp"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include <algorithm>
 
 #include "ot/apply.hpp"

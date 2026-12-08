@@ -3,6 +3,8 @@
 #include "shape.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 
 #include "fallback.hpp"
 #include "normalize.hpp"
@@ -141,6 +143,7 @@ struct OtShapeContext {
         buffer.clear_positions();
         position_default();
         position_plan();
+
         if (is_backward(buffer.direction())) buffer.reverse();
         buffer.deallocate_gsubgpos_vars();
     }

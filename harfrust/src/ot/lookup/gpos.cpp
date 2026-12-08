@@ -5,6 +5,9 @@
 // attachment chain (folded into final offsets later by `position_finish_offsets`).
 
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "ot/lookup/lookup.hpp"
 #include "saturating.hpp"
 
