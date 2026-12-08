@@ -20,6 +20,9 @@ namespace harfrust {
 using GlyphMask = uint32_t;
 
 /// Port of `GlyphFlags`: cluster properties reported after shaping.
+///
+/// The flags live in the low bits of a glyph's `mask`, exactly as upstream,
+/// so `GlyphInfo::flags()` is just a reinterpretation.
 struct GlyphFlags {
     uint32_t bits = 0;
 
@@ -29,19 +32,56 @@ struct GlyphFlags {
     static constexpr uint32_t UNSAFE_TO_CONCAT = 0x00000002;
     /// A tatweel may be inserted at this position.
     static constexpr uint32_t SAFE_TO_INSERT_TATWEEL = 0x00000004;
+    /// All currently defined flags.
+    static constexpr uint32_t ALL = 0x00000007;
     /// The bits this port knows about; the rest are preserved but unused.
-    static constexpr uint32_t DEFINED_BITS =
-        UNSAFE_TO_BREAK | UNSAFE_TO_CONCAT | SAFE_TO_INSERT_TATWEEL;
+    static constexpr uint32_t DEFINED_BITS = ALL;
 
-    [[nodiscard]] constexpr bool unsafe_to_break() const {
-        return (bits & UNSAFE_TO_BREAK) != 0;
+    /// Port of `from_bits_truncate`.
+    [[nodiscard]] static constexpr GlyphFlags from_bits_truncate(uint32_t bits_) {
+        return GlyphFlags{bits_ & DEFINED_BITS};
     }
-    [[nodiscard]] constexpr bool unsafe_to_concat() const {
-        return (bits & UNSAFE_TO_CONCAT) != 0;
+    /// Port of `to_bits`.
+    [[nodiscard]] constexpr uint32_t to_bits() const { return bits; }
+
+    [[nodiscard]] constexpr bool is_unsafe_to_break() const {
+        return intersects(UNSAFE_TO_BREAK);
     }
-    [[nodiscard]] constexpr bool safe_to_insert_tatweel() const {
-        return (bits & SAFE_TO_INSERT_TATWEEL) != 0;
+    [[nodiscard]] constexpr bool is_unsafe_to_concat() const {
+        return intersects(UNSAFE_TO_CONCAT);
     }
+    [[nodiscard]] constexpr bool is_safe_to_insert_tatweel() const {
+        return intersects(SAFE_TO_INSERT_TATWEEL);
+    }
+    /// Port of `contains`: every bit of `other` is set in `self`.
+    [[nodiscard]] constexpr bool contains(uint32_t other) const {
+        return (bits & other) == other;
+    }
+    /// Port of `intersects`: any bit of `other` is set in `self`.
+    [[nodiscard]] constexpr bool intersects(uint32_t other) const {
+        return (bits & other) != 0;
+    }
+
+    // Operator overloads matching Rust's `BitOr`/`BitAnd`/`Not` impls.
+    [[nodiscard]] constexpr GlyphFlags operator|(GlyphFlags rhs) const {
+        return GlyphFlags{bits | rhs.bits};
+    }
+    constexpr GlyphFlags& operator|=(GlyphFlags rhs) {
+        bits |= rhs.bits;
+        return *this;
+    }
+    [[nodiscard]] constexpr GlyphFlags operator&(GlyphFlags rhs) const {
+        return GlyphFlags{bits & rhs.bits};
+    }
+    constexpr GlyphFlags& operator&=(GlyphFlags rhs) {
+        bits &= rhs.bits;
+        return *this;
+    }
+    /// Port of `Not`: inverted but confined to `DEFINED_BITS`.
+    [[nodiscard]] constexpr GlyphFlags operator~() const {
+        return GlyphFlags{~bits & DEFINED_BITS};
+    }
+
     constexpr bool operator==(const GlyphFlags&) const = default;
 };
 
@@ -99,13 +139,17 @@ struct GlyphPosition {
 ///
 /// Before shaping, `glyph_id` holds a Unicode codepoint; after shaping it holds
 /// a glyph ID and `cluster` is the input index that produced it.
+/// Port of `GlyphInfo`.
+///
+/// Before shaping, `glyph_id` holds a Unicode codepoint; after shaping it holds
+/// a glyph ID and `cluster` is the input index that produced it.
 struct GlyphInfo {
     /// Unicode codepoint before shaping; glyph ID after.
     ///
     /// Not confined to `u16`: glyphs set by the caller (invisible, not-found,
     /// variation-selector) can exceed the font's glyph count.
     uint32_t glyph_id = 0;
-    /// The feature masks this glyph carries.
+    /// The feature masks this glyph carries (`GlyphFlags` bits live here too).
     ot::Mask mask = 0;
     /// Index into the input text for this glyph's cluster.
     uint32_t cluster = 0;
@@ -128,23 +172,41 @@ struct GlyphInfo {
     /// (`NORMALIZER_GLYPH_INDEX_VAR`, u32, word 1).
     uint32_t normalizer_glyph_index = 0;
 
-    /// Port of the `glyph_props` accessor pair.
+    // ---- accessors -------------------------------------------------------
+    // Each pair is one `declare_buffer_var!` expansion upstream.
+
     [[nodiscard]] uint16_t get_glyph_props() const { return glyph_props; }
     void set_glyph_props(uint16_t v) { glyph_props = v; }
-    /// Port of the `lig_props` accessor pair.
     [[nodiscard]] uint8_t get_lig_props() const { return lig_props; }
     void set_lig_props(uint8_t v) { lig_props = v; }
-    /// Port of the `syllable` accessor pair.
     [[nodiscard]] uint8_t get_syllable() const { return syllable; }
     void set_syllable(uint8_t v) { syllable = v; }
-    /// Port of the `unicode_props` accessor pair.
     [[nodiscard]] uint16_t get_unicode_props() const { return unicode_props; }
     void set_unicode_props(uint16_t v) { unicode_props = v; }
-    /// Port of the `normalizer_glyph_index` accessor pair.
     [[nodiscard]] uint32_t get_normalizer_glyph_index() const {
         return normalizer_glyph_index;
     }
     void set_normalizer_glyph_index(uint32_t v) { normalizer_glyph_index = v; }
+
+    // ---- glyph flags (port of `GlyphInfo::flags` and friends) ------------
+
+    /// Port of `GlyphInfo::flags`: the low bits of `mask` are `GlyphFlags`.
+    [[nodiscard]] constexpr GlyphFlags flags() const { return GlyphFlags{mask}; }
+    /// Port of `unsafe_to_break`.
+    [[nodiscard]] constexpr bool unsafe_to_break() const {
+        return flags().is_unsafe_to_break();
+    }
+    /// Port of `unsafe_to_concat`.
+    [[nodiscard]] constexpr bool unsafe_to_concat() const {
+        return flags().is_unsafe_to_concat();
+    }
+    /// Port of `safe_to_insert_tatweel`.
+    [[nodiscard]] constexpr bool safe_to_insert_tatweel() const {
+        return flags().is_safe_to_insert_tatweel();
+    }
 };
+
+// `GlyphFlags` is declared above `GlyphInfo`, so these can use it directly.
+
 
 } // namespace harfrust

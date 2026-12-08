@@ -2,9 +2,8 @@
 //
 // What shaping needs from the buffer: filling it with Unicode text, clearing
 // and resetting it, growing the arrays under the same accounting, guessing the
-// segment properties and reversing a run. The in-place glyph output mode that
-// `ot/apply` drives is not here yet; it arrives with `ot/apply` itself, which
-// is its only user.
+// segment properties, reversing a run and the in-place glyph output mode that
+// every GSUB lookup writes through.
 
 #include "buffer.hpp"
 
@@ -15,6 +14,32 @@
 
 namespace harfrust {
 
+namespace {
+
+/// Port of `ClusterLevel` plus its three predicates.
+enum class ClusterLevel : uint8_t {
+    MonotoneGraphemes = 0,
+    MonotoneCharacters = 1,
+    Characters = 2,
+    Graphemes = 3,
+};
+
+constexpr ClusterLevel cluster_level_from(uint8_t level) {
+    switch (level) {
+        case 0: return ClusterLevel::MonotoneGraphemes;
+        case 1: return ClusterLevel::MonotoneCharacters;
+        case 2: return ClusterLevel::Characters;
+        case 3: return ClusterLevel::Graphemes;
+        default: return ClusterLevel::MonotoneGraphemes;
+    }
+}
+
+constexpr bool is_monotone(ClusterLevel l) {
+    return l == ClusterLevel::MonotoneGraphemes || l == ClusterLevel::MonotoneCharacters;
+}
+
+} // namespace
+
 void Buffer::clear() {
     content_type_.reset();
     direction_ = Direction::Invalid;
@@ -22,10 +47,16 @@ void Buffer::clear() {
     language_.reset();
 
     successful_ = true;
+    have_output_ = false;
     have_positions_ = false;
+    have_separate_output_ = false;
+
+    idx_ = 0;
+    out_len_ = 0;
 
     info_.clear();
     pos_.clear();
+    out_info_.clear();
     len_ = 0;
 
     for (auto& row : context_) {
@@ -73,6 +104,9 @@ bool Buffer::enlarge(size_t size) {
 
     info_.resize(size, GlyphInfo{});
     pos_.resize(size, GlyphPosition{});
+    // While the output lives in its own vector, it must track the input arrays
+    // exactly: Rust's separate output *is* `pos`, so it grows with `ensure`.
+    if (have_separate_output_) out_info_.resize(size, GlyphInfo{});
     return true;
 }
 
@@ -278,4 +312,511 @@ void Buffer::reverse_range(size_t start, size_t end) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// In-place output mode
+// ---------------------------------------------------------------------------
+
+std::vector<GlyphInfo>& Buffer::out_info_mut() {
+    return have_separate_output_ ? out_info_ : info_;
+}
+
+const std::vector<GlyphInfo>& Buffer::out_info() const {
+    return have_separate_output_ ? out_info_ : info_;
+}
+
+std::optional<GlyphInfo> Buffer::prev() const {
+    if (out_len_ == 0) return std::nullopt;
+    const auto& out = out_info();
+    if (out_len_ - 1 >= out.size()) return std::nullopt;
+    return out[out_len_ - 1];
+}
+
+const GlyphInfo* Buffer::cur(size_t i) const {
+    const size_t at = idx_ + i;
+    return at < info_.size() ? &info_[at] : nullptr;
+}
+
+size_t Buffer::backtrack_len() const { return have_output_ ? out_len_ : idx_; }
+
+size_t Buffer::lookahead_len() const { return len_ - idx_; }
+
+void Buffer::spend_ops(size_t count) {
+    const int64_t c = count > static_cast<size_t>(INT32_MAX) ? INT32_MAX
+                                                            : static_cast<int64_t>(count);
+    const int64_t remaining = static_cast<int64_t>(max_ops_) - c;
+    max_ops_ = static_cast<int32_t>(std::max<int64_t>(remaining, INT32_MIN));
+    successful_ = successful_ && max_ops_ >= 0;
+}
+
+bool Buffer::charge_ops(size_t count) {
+    const int32_t c = count > static_cast<size_t>(INT32_MAX) ? INT32_MAX
+                                                            : static_cast<int32_t>(count);
+    const int64_t remaining = static_cast<int64_t>(max_ops_) - c;
+    max_ops_ = static_cast<int32_t>(std::max<int64_t>(remaining, INT32_MIN));
+    if (max_ops_ < 0) {
+        successful_ = false;
+        return false;
+    }
+    return true;
+}
+
+void Buffer::enter() {
+    serial_ = 0;
+
+    if (const auto scaled = len_ * MAX_LEN_FACTOR; scaled / MAX_LEN_FACTOR == len_) {
+        max_len_ = std::max(scaled, MAX_LEN_MIN);
+    }
+
+    const uint64_t ops = static_cast<uint64_t>(len_) * static_cast<uint64_t>(MAX_OPS_FACTOR);
+    const uint64_t clamped = std::clamp<uint64_t>(ops, static_cast<uint64_t>(MAX_OPS_MIN),
+                                                  static_cast<uint64_t>(MAX_OPS_DEFAULT));
+    max_ops_ = static_cast<int32_t>(clamped);
+}
+
+void Buffer::leave() {
+    max_len_ = MAX_LEN_DEFAULT;
+    max_ops_ = MAX_OPS_DEFAULT;
+    serial_ = 0;
+}
+
+bool Buffer::make_room_for(size_t num_in, size_t num_out) {
+    if (!ensure(out_len_ + num_out)) return false;
+
+    if (!have_separate_output_ && out_len_ + num_out > idx_ + num_in) {
+        // The output would overwrite input not yet consumed: split the arrays.
+        //
+        // Rust reuses `pos` for this, and `ensure` keeps `pos` exactly as long
+        // as `info`, so the separate buffer is always big enough. Here
+        // `out_info_` is its own vector and has to be sized the same way.
+        have_separate_output_ = true;
+        out_info_.resize(info_.size(), GlyphInfo{});
+        // Copy the already-written prefix across.
+        for (size_t i = 0; i < out_len_; ++i) out_info_[i] = info_[i];
+    }
+
+    return true;
+}
+
+void Buffer::clear_output() {
+    have_output_ = true;
+    have_positions_ = false;
+
+    idx_ = 0;
+    out_len_ = 0;
+    have_separate_output_ = false;
+}
+
+void Buffer::clear_positions() {
+    have_output_ = false;
+    have_positions_ = true;
+
+    out_len_ = 0;
+    have_separate_output_ = false;
+
+    // Only the live items: the vector keeps the largest size the buffer has had
+    // since `clear`, which can be more than `len`.
+    for (size_t i = 0; i < len_ && i < pos_.size(); ++i) pos_[i] = GlyphPosition{};
+}
+
+bool Buffer::sync() {
+    if (!successful_) {
+        have_output_ = false;
+        out_len_ = 0;
+        idx_ = 0;
+        return false;
+    }
+
+    next_glyphs(len_ - idx_);
+
+    if (have_separate_output_) {
+        // The written output is authoritative: move it into `info_`.
+        info_ = std::move(out_info_);
+        out_info_.clear();
+        have_separate_output_ = false;
+    }
+
+    len_ = out_len_;
+
+    have_output_ = false;
+    out_len_ = 0;
+    idx_ = 0;
+    return true;
+}
+
+void Buffer::replace_glyphs(size_t num_in, size_t num_out,
+                            std::span<const uint32_t> glyph_data) {
+    if (!make_room_for(num_in, num_out)) return;
+
+    merge_clusters(idx_, idx_ + num_in);
+
+    const std::optional<GlyphInfo> orig_info =
+        idx_ < info_.size() ? std::optional<GlyphInfo>(info_[idx_]) : std::nullopt;
+
+    if (!orig_info || out_len_ + num_out > out_info_mut().size() ||
+        glyph_data.size() < num_out) {
+        index_failed();
+        return;
+    }
+
+    auto& out = out_info_mut();
+    for (size_t i = 0; i < num_out; ++i) {
+        out[out_len_ + i] = *orig_info;
+        out[out_len_ + i].glyph_id = glyph_data[i];
+    }
+
+    idx_ += num_in;
+    out_len_ += num_out;
+}
+
+void Buffer::replace_glyph(uint32_t glyph_index) {
+    if (have_separate_output_ || out_len_ != idx_) {
+        if (!make_room_for(1, 1)) return;
+        if (idx_ < info_.size()) {
+            out_info_mut()[out_len_] = info_[idx_];
+        } else {
+            index_failed();
+        }
+    }
+
+    if (out_len_ < out_info_mut().size()) {
+        out_info_mut()[out_len_].glyph_id = glyph_index;
+    } else {
+        index_failed();
+    }
+
+    ++idx_;
+    ++out_len_;
+}
+
+void Buffer::output_glyph(uint32_t glyph_index) {
+    if (!make_room_for(0, 1)) return;
+
+    if (idx_ == len_ && out_len_ == 0) return;
+
+    if (idx_ < len_) {
+        if (idx_ < info_.size()) {
+            out_info_mut()[out_len_] = info_[idx_];
+        } else {
+            index_failed();
+        }
+    } else {
+        if (out_len_ == 0) {
+            index_failed();
+            return;
+        }
+        const auto prev_info = out_info_mut()[out_len_ - 1];
+        out_info_mut()[out_len_] = prev_info;
+    }
+
+    if (out_len_ < out_info_mut().size()) {
+        out_info_mut()[out_len_].glyph_id = glyph_index;
+    } else {
+        index_failed();
+    }
+
+    ++out_len_;
+}
+
+void Buffer::output_info(const GlyphInfo& glyph_info) {
+    if (!make_room_for(0, 1)) return;
+    if (out_len_ >= out_info_mut().size()) {
+        index_failed();
+        return;
+    }
+    out_info_mut()[out_len_] = glyph_info;
+    ++out_len_;
+}
+
+void Buffer::copy_glyph() {
+    if (!make_room_for(0, 1)) return;
+    if (idx_ >= info_.size() || out_len_ >= out_info_mut().size()) {
+        index_failed();
+        return;
+    }
+    out_info_mut()[out_len_] = info_[idx_];
+    ++out_len_;
+}
+
+void Buffer::next_glyph() {
+    if (have_output_) {
+        if (have_separate_output_ || out_len_ != idx_) {
+            if (!ensure(out_len_ + 1)) return;
+            if (idx_ >= info_.size() || out_len_ >= out_info_mut().size()) {
+                index_failed();
+                return;
+            }
+            out_info_mut()[out_len_] = info_[idx_];
+        }
+        ++out_len_;
+    }
+    ++idx_;
+}
+
+void Buffer::next_glyphs(size_t n) {
+    if (have_output_) {
+        if (have_separate_output_ || out_len_ != idx_) {
+            if (!ensure(out_len_ + n)) return;
+            auto& out = out_info_mut();
+            if (idx_ + n > info_.size() || out_len_ + n > out.size()) {
+                index_failed();
+                return;
+            }
+            for (size_t i = 0; i < n; ++i) out[out_len_ + i] = info_[idx_ + i];
+        }
+        out_len_ += n;
+    }
+    idx_ += n;
+}
+
+void Buffer::delete_glyph() {
+    // Port of `merge_deleted_cluster` followed by `skip_glyph`.
+    if (idx_ < info_.size()) {
+        const uint32_t cluster = info_[idx_].cluster;
+        const ot::Mask mask = info_[idx_].mask;
+        const std::optional<uint32_t> next_cluster =
+            idx_ + 1 < info_.size() ? std::optional<uint32_t>(info_[idx_ + 1].cluster)
+                                    : std::nullopt;
+        const std::optional<uint32_t> prev_cluster =
+            out_len_ == 0 ? std::nullopt
+                          : std::optional<uint32_t>(out_info()[out_len_ - 1].cluster);
+
+        const bool survives = (idx_ + 1 < len_ && next_cluster == std::optional<uint32_t>(cluster)) ||
+                              prev_cluster == std::optional<uint32_t>(cluster);
+        if (!survives) {
+            if (prev_cluster.has_value()) {
+                const uint32_t old_cluster = *prev_cluster;
+                if (cluster < old_cluster && max_ops_ >= 0) {
+                    size_t i = out_len_;
+                    while (i != 0) {
+                        GlyphInfo& info = out_info_mut()[i - 1];
+                        if (info.cluster != old_cluster) break;
+                        set_cluster(info, cluster, mask);
+                        --i;
+                    }
+                    max_ops_ -= static_cast<int32_t>(out_len_ - i);
+                    if (max_ops_ < 0) successful_ = false;
+                }
+            } else if (idx_ + 1 < len_) {
+                merge_clusters(idx_, idx_ + 2);
+            }
+        }
+    }
+    skip_glyph();
+}
+
+void Buffer::set_cluster(GlyphInfo& info, uint32_t cluster, ot::Mask mask) {
+    if (info.cluster != cluster) {
+        info.mask = (info.mask & ~GlyphFlags::DEFINED_BITS) | (mask & GlyphFlags::DEFINED_BITS);
+    }
+    info.cluster = cluster;
+}
+
+void Buffer::unsafe_to_break(size_t start, size_t end) {
+    // Port of the monotone-disabled branch of `merge_clusters`.
+    const uint32_t mask = GlyphFlags::UNSAFE_TO_BREAK | GlyphFlags::UNSAFE_TO_CONCAT;
+    if (end > len_) end = len_;
+    for (size_t i = start; i < end && i < info_.size(); ++i) {
+        if (info_[i].cluster != info_[start < info_.size() ? start : i].cluster) {
+            info_[i].mask |= mask;
+        }
+    }
+}
+
+void Buffer::merge_clusters(size_t start, size_t end) {
+    if (end - start < 2) return;
+    if (!is_monotone(cluster_level_from(cluster_level_))) {
+        unsafe_to_break(start, end);
+        return;
+    }
+    merge_clusters_impl(start, end);
+}
+
+void Buffer::merge_out_clusters(size_t start, size_t end) {
+    if (end - start < 2) return;
+    if (!is_monotone(cluster_level_from(cluster_level_))) return;
+    merge_out_clusters_impl(start, end);
+}
+
+void Buffer::merge_clusters_impl(size_t start, size_t end) {
+    max_ops_ -= static_cast<int32_t>(end - start);
+    if (max_ops_ < 0) {
+        successful_ = false;
+        return;
+    }
+
+    // Port of `try_merge_clusters`.
+    const size_t charged_start = start;
+    const size_t charged_end = end;
+
+    if (start >= end || end > info_.size()) {
+        index_failed();
+        return;
+    }
+
+    uint32_t cluster = UINT32_MAX;
+    for (size_t i = start; i < end; ++i) cluster = std::min(cluster, info_[i].cluster);
+
+    // Extend end
+    if (cluster != info_[end - 1].cluster) {
+        while (end < len_ && info_[end - 1].cluster == info_[end].cluster) ++end;
+    }
+
+    // Extend start
+    if (cluster != info_[start].cluster) {
+        while (idx_ < start && info_[start - 1].cluster == info_[start].cluster) --start;
+    }
+
+    // If we hit the start of the buffer, continue in the out-buffer.
+    const uint32_t start_cluster = info_[start].cluster;
+    size_t i = out_len_;
+    if (idx_ == start && start_cluster != cluster) {
+        while (i != 0) {
+            GlyphInfo& info = out_info_mut()[i - 1];
+            if (info.cluster != start_cluster) break;
+            set_cluster(info, cluster, 0);
+            --i;
+        }
+    }
+
+    max_ops_ -= static_cast<int32_t>((charged_start - start) + (end - charged_end) +
+                                     (out_len_ - i));
+    if (max_ops_ < 0) successful_ = false;
+
+    for (size_t k = start; k < end; ++k) set_cluster(info_[k], cluster, 0);
+}
+
+void Buffer::merge_out_clusters_impl(size_t start, size_t end) {
+    max_ops_ -= static_cast<int32_t>(end - start);
+    if (max_ops_ < 0) {
+        successful_ = false;
+        return;
+    }
+
+    // Port of `try_merge_out_clusters`.
+    auto& out = out_info_mut();
+    if (start >= end || end > out_len_ || out_len_ > out.size()) {
+        index_failed();
+        return;
+    }
+
+    uint32_t cluster = UINT32_MAX;
+    for (size_t i = start; i < end; ++i) cluster = std::min(cluster, out[i].cluster);
+
+    size_t extended = 0;
+
+    // Extend start
+    if (cluster != out[start].cluster) {
+        while (start != 0 && out[start - 1].cluster == out[start].cluster) {
+            --start;
+            ++extended;
+        }
+    }
+
+    // Extend end
+    if (cluster != out[end - 1].cluster) {
+        while (end < out_len_ && out[end - 1].cluster == out[end].cluster) {
+            ++end;
+            ++extended;
+        }
+    }
+
+    // If we hit the end of the out-buffer, continue in the buffer.
+    const uint32_t end_cluster = out[end - 1].cluster;
+    if (end == out_len_ && end_cluster != cluster) {
+        size_t i = idx_;
+        while (i < len_ && i < info_.size()) {
+            GlyphInfo& info = info_[i];
+            if (info.cluster != end_cluster) break;
+            set_cluster(info, cluster, 0);
+            ++i;
+        }
+        extended += i - idx_;
+    }
+
+    max_ops_ -= static_cast<int32_t>(extended);
+    if (max_ops_ < 0) successful_ = false;
+
+    for (size_t k = start; k < end; ++k) set_cluster(out[k], cluster, 0);
+}
+
+void Buffer::set_masks(ot::Mask value, ot::Mask mask, uint32_t cluster_start,
+                       uint32_t cluster_end) {
+    if (mask == 0 || max_ops_ < 0) return;
+
+    const ot::Mask not_mask = ~mask;
+    value &= mask;
+
+    max_ops_ -= static_cast<int32_t>(len_);
+    if (max_ops_ < 0) {
+        successful_ = false;
+        return;
+    }
+
+    if (cluster_start == 0 && cluster_end == UINT32_MAX) {
+        for (size_t i = 0; i < len_ && i < info_.size(); ++i) {
+            info_[i].mask = (info_[i].mask & not_mask) | value;
+        }
+        return;
+    }
+
+    for (size_t i = 0; i < len_ && i < info_.size(); ++i) {
+        if (cluster_start <= info_[i].cluster && info_[i].cluster < cluster_end) {
+            info_[i].mask = (info_[i].mask & not_mask) | value;
+        }
+    }
+}
+
+bool Buffer::move_to(size_t i) {
+    if (!have_output_) {
+        idx_ = i;
+        return true;
+    }
+
+    if (!successful_) return false;
+
+    if (out_len_ < i) {
+        const size_t count = i - out_len_;
+        if (!make_room_for(count, count)) return false;
+
+        max_ops_ -= static_cast<int32_t>(count);
+        if (max_ops_ < 0) {
+            successful_ = false;
+            return false;
+        }
+
+        auto& out = out_info_mut();
+        if (idx_ + count > info_.size() || out_len_ + count > out.size()) {
+            index_failed();
+            return false;
+        }
+        for (size_t k = 0; k < count; ++k) out[out_len_ + k] = info_[idx_ + k];
+
+        idx_ += count;
+        out_len_ += count;
+    } else if (out_len_ > i) {
+        const size_t count = out_len_ - i;
+        idx_ -= count;
+        out_len_ -= count;
+        // The rewound output becomes input again.
+        if (have_separate_output_) {
+            for (size_t k = 0; k < count; ++k) info_[idx_ + k] = out_info_[out_len_ + k];
+        }
+    }
+
+    return true;
+}
+
+uint8_t Buffer::next_serial() {
+    serial_ = serial_ + 1;
+    if (serial_ == 0) serial_ = 1;
+    return static_cast<uint8_t>(serial_);
+}
+
+uint8_t Buffer::allocate_lig_id() {
+    uint8_t lig_id = static_cast<uint8_t>(next_serial() & 0x07);
+    if (lig_id == 0) lig_id = allocate_lig_id();
+    return lig_id;
+}
+
 } // namespace harfrust
+

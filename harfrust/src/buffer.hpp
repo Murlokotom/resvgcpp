@@ -22,6 +22,7 @@
 #include "buffer_glyph.hpp"
 #include "direction.hpp"
 #include "language.hpp"
+#include "ot/map.hpp"
 #include "script.hpp"
 
 namespace harfrust {
@@ -198,6 +199,146 @@ private:
     bool ensure(size_t size);
     /// Port of `enlarge`.
     bool enlarge(size_t size);
+    /// Port of `make_room_for`: ensures output room and splits the arrays when
+    /// the output would overtake the input.
+    bool make_room_for(size_t num_in, size_t num_out);
+
+public:
+    // ---- in-place output mode --------------------------------------------
+    // Port of the out-buffer half of `Buffer`. Substitution walks the input and
+    // writes to `info_` (shared) or `out_info_` (separate), which is what makes
+    // a GSUB result longer or shorter than its input without reallocating on
+    // every glyph.
+    //
+    // These mirror `pub(crate)` methods upstream: the shaper's lookups are the
+    // only callers, but they live in a different translation unit here.
+
+    /// Port of `out_info`: the output view, `pos_` reinterpreted when the
+    /// arrays are separate, otherwise `info_` itself.
+    [[nodiscard]] std::vector<GlyphInfo>& out_info_mut();
+    [[nodiscard]] const std::vector<GlyphInfo>& out_info() const;
+    /// Port of `prev`: the last written output glyph.
+    [[nodiscard]] std::optional<GlyphInfo> prev() const;
+    /// Port of `cur(i)`: the glyph at `idx_ + i`.
+    [[nodiscard]] const GlyphInfo* cur(size_t i) const;
+    /// Port of `backtrack_len` / `lookahead_len`.
+    [[nodiscard]] size_t backtrack_len() const;
+    [[nodiscard]] size_t lookahead_len() const;
+
+    /// Port of `index_failed`.
+    void index_failed() { successful_ = false; }
+    /// Port of `spend_ops` / `charge_ops`.
+    void spend_ops(size_t count);
+    bool charge_ops(size_t count);
+    /// Port of `enter` / `leave`.
+    void enter();
+    void leave();
+
+    /// Port of `clear_output`.
+    void clear_output();
+    /// Port of `clear_positions`.
+    void clear_positions();
+    /// Port of `sync`.
+    bool sync();
+
+    /// Port of `replace_glyphs` / `replace_glyph` / `output_glyph` /
+    /// `output_info` / `copy_glyph` / `skip_glyph` / `next_glyph` /
+    /// `next_glyphs`.
+    void replace_glyphs(size_t num_in, size_t num_out, std::span<const uint32_t> glyph_data);
+    void replace_glyph(uint32_t glyph_index);
+    void output_glyph(uint32_t glyph_index);
+    void output_info(const GlyphInfo& glyph_info);
+    void copy_glyph();
+    void skip_glyph() { ++idx_; }
+    void next_glyph();
+    void next_glyphs(size_t n);
+
+    /// Port of `delete_glyph` and `delete_glyphs_inplace`.
+    void delete_glyph();
+    /// Port of `delete_glyphs_inplace`. A template because Rust takes a
+    /// closure; the body is here so it can be inlined per call site.
+    template <typename Filter>
+    void delete_glyphs_inplace(Filter filter) {
+        // Merge clusters and delete filtered glyphs.
+        // NOTE! We can't use the out-buffer as we have positioning data.
+        size_t j = 0;
+
+        for (size_t i = 0; i < len_; ++i) {
+            if (i >= info_.size()) {
+                index_failed();
+                break;
+            }
+            const GlyphInfo info = info_[i];
+            if (filter(info)) {
+                // Same logic as delete_glyph(), but for in-place removal.
+                const uint32_t cluster = info.cluster;
+                const ot::Mask mask = info.mask;
+                if (i + 1 < len_ && i + 1 < info_.size() && info_[i + 1].cluster == cluster) {
+                    // Cluster survives; do nothing.
+                    continue;
+                }
+
+                if (j != 0) {
+                    // Merge cluster backward.
+                    const uint32_t old_cluster = info_[j - 1].cluster;
+                    if (cluster < old_cluster && max_ops_ >= 0) {
+                        for (size_t k = j; k != 0; --k) {
+                            GlyphInfo& back = info_[k - 1];
+                            if (back.cluster != old_cluster) break;
+                            set_cluster(back, cluster, mask);
+                            --max_ops_;
+                        }
+                        if (max_ops_ < 0) successful_ = false;
+                    }
+                    continue;
+                }
+
+                if (i + 1 < len_) maybe_merge_clusters(i, i + 2);
+
+                continue;
+            }
+
+            if (j != i) {
+                info_[j] = info;
+                if (i < pos_.size() && j < pos_.size()) pos_[j] = pos_[i];
+            }
+
+            ++j;
+        }
+
+        len_ = j;
+    }
+
+    /// Port of `merge_clusters` / `merge_out_clusters` and the monotone-only
+    /// `unsafe_to_break` fallback.
+    void merge_clusters(size_t start, size_t end);
+    void merge_out_clusters(size_t start, size_t end);
+    void unsafe_to_break(size_t start, size_t end);
+    void merge_clusters_impl(size_t start, size_t end);
+    void merge_out_clusters_impl(size_t start, size_t end);
+    /// `merge_clusters`, callable from the header's inline template.
+    void maybe_merge_clusters(size_t start, size_t end) { merge_clusters(start, end); }
+
+    /// Port of `set_masks`.
+    void set_masks(ot::Mask value, ot::Mask mask, uint32_t cluster_start,
+                   uint32_t cluster_end);
+
+    /// Port of `move_to`: moves the output cursor.
+    bool move_to(size_t i);
+
+    /// Port of `set_cluster` as a static helper on this class.
+    static void set_cluster(GlyphInfo& info, uint32_t cluster, ot::Mask mask);
+
+    /// Port of `allocate_lig_id`.
+    uint8_t allocate_lig_id();
+    /// Port of `next_serial`.
+    uint8_t next_serial();
+
+    /// Current in-place cursor, port of `Buffer::idx`.
+    [[nodiscard]] size_t idx() const { return idx_; }
+    void set_idx(size_t v) { idx_ = v; }
+    /// Port of `out_len`.
+    [[nodiscard]] size_t out_len() const { return out_len_; }
 
     uint32_t flags_ = 0;
     // Port of `cluster_level`; only the default level is used so far, and the
@@ -216,6 +357,22 @@ private:
     bool successful_ = true;
     /// Port of `have_positions`.
     bool have_positions_ = false;
+    /// Port of `have_output`: the substitution output mode is active.
+    bool have_output_ = false;
+    /// Port of `have_separate_output`: output lives in `pos_`, not `info_`.
+    ///
+    /// C++ deviation: Rust reinterprets `pos` as `GlyphInfo` with `bytemuck`.
+    /// The port keeps a dedicated `out_info_` vector instead — the same bytes
+    /// and the same access pattern, without the type punning.
+    bool have_separate_output_ = false;
+    /// The separate output storage; only meaningful while
+    /// `have_separate_output_` is set.
+    std::vector<GlyphInfo> out_info_;
+
+    /// Port of `idx`: the input cursor.
+    size_t idx_ = 0;
+    /// Port of `out_len`: how much of the output is written.
+    size_t out_len_ = 0;
 
     size_t len_ = 0;
     std::vector<GlyphInfo> info_;
