@@ -52,6 +52,8 @@ enum class SubtableKind : uint8_t {
     PairPos1,
     /// GPOS lookup type 2, format 2: pair values by glyph class.
     PairPos2,
+    /// GPOS lookup type 3: cursive attachment.
+    CursivePos,
 };
 
 /// Port of `gsub::SingleSubst1` (the format-1 mapping, applied as `+delta`).
@@ -187,6 +189,32 @@ struct PairPos2 {
     uint16_t format2 = 0;
 };
 
+/// Port of `gpos::attach_type`: what a glyph is attached to.
+namespace attach_type {
+inline constexpr uint8_t MARK = 1;
+inline constexpr uint8_t CURSIVE = 2;
+} // namespace attach_type
+
+/// Port of `AnchorTable` as `resolve_anchor` consumes it: the design-unit
+/// coordinates. Device deltas are resolved only for variable fonts, which this
+/// port does not shape, so the coordinates are the whole anchor here.
+struct Anchor {
+    float x = 0;
+    float y = 0;
+};
+
+/// Port of `CursivePos1`: `anchors[2 * coverage index]` is the entry anchor and
+/// the next one the exit anchor.
+struct CursivePos {
+    /// Entry/exit anchors per covered glyph; empty entry or exit means the
+    /// offset was zero.
+    struct EntryExit {
+        std::optional<Anchor> entry;
+        std::optional<Anchor> exit;
+    };
+    std::vector<EntryExit> anchors;
+};
+
 /// Port of `SecondGlyph`: the result of finding the glyph after the current
 /// one, cached so a lookup's subtables share one search.
 struct SecondGlyph {
@@ -227,6 +255,8 @@ public:
     PairPos1 pair_pos1;
     /// PairPos (format 2) payload.
     PairPos2 pair_pos2;
+    /// CursivePos payload.
+    CursivePos cursive_pos;
 
     /// Port of `coverage_index`.
     [[nodiscard]] std::optional<uint32_t> coverage_index(uint32_t glyph) const {
@@ -252,6 +282,8 @@ public:
     /// Port of `PairPos1::apply` / `PairPos2::apply`, sharing `second`.
     bool apply_pair_pos1(ApplyContext& ctx, uint32_t index, SecondGlyph& second) const;
     bool apply_pair_pos2(ApplyContext& ctx, SecondGlyph& second) const;
+    /// Port of `CursivePos1::apply`.
+    bool apply_cursive_pos(ApplyContext& ctx, uint32_t index) const;
 };
 
 /// Port of `CachedLookup`.

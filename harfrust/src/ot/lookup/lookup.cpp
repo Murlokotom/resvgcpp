@@ -29,6 +29,12 @@ int32_t saturating_sub(int32_t a, int32_t b) {
     return int32_t(diff);
 }
 
+/// Port of Rust's `saturating_neg` on `i32`.
+int32_t saturating_neg(int32_t a) {
+    if (a == INT32_MIN) return INT32_MAX;
+    return -a;
+}
+
 /// Reads a GSUB SingleSubst subtable at `at` in `data`.
 ///
 /// Port of `gsub::SingleSubst::read` plus the two formats' payloads. The
@@ -601,6 +607,109 @@ bool read_pair_pos(std::span<const uint8_t> data, CachedSubtable& out) {
     return false;
 }
 
+/// Port of `resolve_anchor`: the design-unit coordinates.
+///
+/// Device deltas only contribute for a variable font (`var_store().is_some()`),
+/// and the port never shapes one, so the anchor is its two coordinates.
+std::optional<Anchor> resolve_anchor(std::span<const uint8_t> data, size_t at) {
+    const auto format = Uints::at(data, at, 1, 2);
+    if (!format.has_value()) return std::nullopt;
+    // Formats 1 and 2 both start with x and y; format 3 has device offsets
+    // after them, which only matter for hinting.
+    const auto x = Uints::at(data, at + 2, 1, 2);
+    const auto y = Uints::at(data, at + 4, 1, 2);
+    if (!x.has_value() || !y.has_value()) return std::nullopt;
+    return Anchor{float(int16_t(x->get(0).value())), float(int16_t(y->get(0).value()))};
+}
+
+/// Reads a GPOS CursivePos subtable at the start of `data`.
+///
+/// Port of `CursivePos::read` (format 1): format, coverage offset, entry/exit
+/// count, then two anchor offsets per covered glyph.
+bool read_cursive_pos(std::span<const uint8_t> data, CachedSubtable& out) {
+    const auto format = Uints::at(data, 0, 1, 2);
+    if (!format.has_value() || format->get(0).value() != 1) return false;
+
+    const auto coverage_offset = Uints::at(data, 2, 1, 2);
+    const auto count = Uints::at(data, 4, 1, 2);
+    if (!coverage_offset.has_value() || !count.has_value()) return false;
+
+    const size_t cov_at = coverage_offset->get(0).value();
+    if (cov_at >= data.size()) return false;
+
+    out.kind = SubtableKind::CursivePos;
+    out.coverage = Coverage::new_(data.subspan(cov_at));
+    if (out.coverage.is_none()) return false;
+
+    const size_t n = count->get(0).value();
+    const auto offsets = Uints::at(data, 6, n * 2, 2);
+    if (!offsets.has_value() && n * 2 != 0) return false;
+
+    out.cursive_pos.anchors.clear();
+    out.cursive_pos.anchors.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        CursivePos::EntryExit record;
+        const uint32_t entry_at = offsets->get(i * 2).value();
+        const uint32_t exit_at = offsets->get(i * 2 + 1).value();
+        if (entry_at != 0 && entry_at < data.size()) {
+            record.entry = resolve_anchor(data, entry_at);
+        }
+        if (exit_at != 0 && exit_at < data.size()) {
+            record.exit = resolve_anchor(data, exit_at);
+        }
+        out.cursive_pos.anchors.push_back(std::move(record));
+    }
+    return true;
+}
+
+/// Port of `reverse_cursive_minor_offset`: re-hang a glyph's existing cursive
+/// chain off its new parent, reversing each link so the offsets stay correct.
+void reverse_cursive_minor_offset(Buffer& buffer, size_t start, Direction direction,
+                                  size_t new_parent) {
+    struct Link {
+        size_t i;
+        size_t j;
+        int16_t chain;
+        uint8_t attach_kind;
+    };
+    std::vector<Link> links;
+    size_t i = start;
+    auto& pos = buffer.glyph_positions_mut();
+
+    // HarfBuzz recurses along the chain and stops MAX_NESTING_LEVEL links deep;
+    // the links are listed here instead of held on the call stack.
+    for (size_t step = 0; step <= MAX_NESTING_LEVEL; ++step) {
+        if (i >= pos.size()) break;
+        const int16_t chain = pos[i].get_attach_chain();
+        const uint8_t kind = pos[i].get_attach_type();
+        if (chain == 0 || (kind & attach_type::CURSIVE) == 0) break;
+        // Clearing each link on the way also ends a looping chain.
+        pos[i].set_attach_chain(0);
+        const int64_t j_signed = int64_t(i) + int64_t(chain);
+        if (j_signed < 0 || size_t(j_signed) >= pos.size() || size_t(j_signed) == new_parent) {
+            break;
+        }
+        const size_t j = size_t(j_signed);
+        links.push_back(Link{i, j, chain, kind});
+        i = j;
+    }
+
+    // Turn the links around from the far end, so each glyph is read before the
+    // link that leads to it rewrites it.
+    for (auto it = links.rbegin(); it != links.rend(); ++it) {
+        const int32_t offset = is_horizontal(direction) ? pos[it->i].y_offset
+                                                        : pos[it->i].x_offset;
+        const int32_t negated = saturating_neg(offset);
+        if (is_horizontal(direction)) {
+            pos[it->j].y_offset = negated;
+        } else {
+            pos[it->j].x_offset = negated;
+        }
+        pos[it->j].set_attach_chain(int16_t(-it->chain));
+        pos[it->j].set_attach_type(it->attach_kind);
+    }
+}
+
 /// Fills `out.digest` from the subtable's coverage, as `finish` does.
 void fill_digest_from_coverage(CachedSubtable& out) {
     for (uint16_t glyph : out.coverage.glyphs) out.digest.add(glyph);
@@ -646,6 +755,8 @@ bool CachedSubtable::apply(ApplyContext& ctx, uint32_t index) const {
             // Pair subtables are driven through `apply_with_second`, which owns
             // the shared second-glyph search.
             return false;
+        case SubtableKind::CursivePos:
+            return apply_cursive_pos(ctx, index);
     }
     return false;
 }
@@ -925,6 +1036,153 @@ bool CachedSubtable::apply_pair_pos1(ApplyContext& ctx, uint32_t index,
     return false;
 }
 
+bool CachedSubtable::apply_cursive_pos(ApplyContext& ctx, uint32_t index) const {
+    if (size_t(index) >= cursive_pos.anchors.size()) return false;
+    const CursivePos::EntryExit& this_record = cursive_pos.anchors[index];
+    if (!this_record.entry.has_value()) return false;
+
+    // Find the preceding glyph that the entry anchor attaches to.
+    SkippingIterator iter(ctx, false, MatchFn{});
+    iter.reset_fast(iter.buffer.idx());
+    size_t unsafe_from = 0;
+    if (!iter.prev(&unsafe_from)) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(unsafe_from, ctx.buffer->idx() + 1);
+        return false;
+    }
+    const size_t i = iter.index();
+    const auto& infos = iter.buffer.glyph_infos();
+    if (i >= infos.size()) return false;
+    const uint32_t prev = infos[i].glyph_id;
+    const auto index_prev = coverage.get(prev);
+    if (!index_prev.has_value()) return false;
+    if (size_t(*index_prev) >= cursive_pos.anchors.size()) return false;
+    const auto& exit_prev = cursive_pos.anchors[*index_prev].exit;
+    if (!exit_prev.has_value()) {
+        ctx.buffer->unsafe_to_concat_from_outbuffer(i, iter.buffer.idx() + 1);
+        return false;
+    }
+
+    const Anchor& exit = *exit_prev;
+    const Anchor& entry = *this_record.entry;
+
+    const float exit_x = ctx.scale.scale_x_unrounded(exit.x);
+    const float exit_y = ctx.scale.scale_y_unrounded(exit.y);
+    const float entry_x = ctx.scale.scale_x_unrounded(entry.x);
+    const float entry_y = ctx.scale.scale_y_unrounded(entry.y);
+
+    // Round the difference, rather than subtracting rounded anchors.
+    int32_t x_offset = Scale::round_(entry_x - exit_x);
+    int32_t y_offset = Scale::round_(entry_y - exit_y);
+    const int32_t exit_x_r = Scale::round_(exit_x);
+    const int32_t exit_y_r = Scale::round_(exit_y);
+    const int32_t entry_x_r = Scale::round_(entry_x);
+    const int32_t entry_y_r = Scale::round_(entry_y);
+
+    const Direction direction = ctx.buffer->direction();
+    const size_t j = ctx.buffer->idx();
+    ctx.buffer->unsafe_to_break(i, j + 1);
+
+    auto& pos = ctx.buffer->glyph_positions_mut();
+    if (j >= pos.size() || i >= pos.size()) return false;
+    GlyphPosition prev_pos = pos[i];
+    GlyphPosition this_pos = pos[j];
+    switch (direction) {
+        case Direction::LeftToRight:
+            prev_pos.x_advance = saturating_add(exit_x_r, prev_pos.x_offset);
+            {
+                const int32_t d = saturating_add(entry_x_r, this_pos.x_offset);
+                this_pos.x_advance = saturating_sub(this_pos.x_advance, d);
+                this_pos.x_offset = saturating_sub(this_pos.x_offset, d);
+                this_pos.y_advance = entry_y_r;
+            }
+            break;
+        case Direction::RightToLeft:
+            prev_pos.x_advance = saturating_sub(prev_pos.x_advance, exit_x_r);
+            prev_pos.x_offset = saturating_sub(prev_pos.x_offset, exit_x_r);
+            prev_pos.y_advance = exit_y_r;
+            {
+                const int32_t d = saturating_sub(entry_x_r, this_pos.x_offset);
+                this_pos.x_advance = saturating_add(this_pos.x_advance, d);
+                this_pos.x_offset = saturating_add(this_pos.x_offset, d);
+            }
+            break;
+        case Direction::TopToBottom:
+            prev_pos.y_advance = saturating_add(exit_y_r, prev_pos.y_offset);
+            {
+                const int32_t d = saturating_add(entry_y_r, this_pos.y_offset);
+                this_pos.y_advance = saturating_sub(this_pos.y_advance, d);
+                this_pos.y_offset = saturating_sub(this_pos.y_offset, d);
+                this_pos.x_advance = entry_x_r;
+            }
+            break;
+        case Direction::BottomToTop:
+            prev_pos.y_advance = saturating_sub(prev_pos.y_advance, exit_y_r);
+            prev_pos.y_offset = saturating_sub(prev_pos.y_offset, exit_y_r);
+            prev_pos.x_advance = exit_x_r;
+            {
+                const int32_t d = saturating_sub(entry_y_r, this_pos.y_offset);
+                this_pos.y_advance = saturating_add(this_pos.y_advance, d);
+                this_pos.y_offset = saturating_add(this_pos.y_offset, d);
+            }
+            break;
+        case Direction::Invalid:
+            break;
+    }
+    pos[i] = prev_pos;
+    pos[j] = this_pos;
+
+    // Attach the child to its parent in the cross direction. The parent stays
+    // on the baseline; right to left, the common Arabic case, the later glyph
+    // is the parent.
+    size_t child = i;
+    size_t parent = j;
+    // The low 16 bits of the props are the lookup flags.
+    if ((uint16_t(ctx.lookup_props) & lookup_flags::RIGHT_TO_LEFT) == 0) {
+        std::swap(child, parent);
+        x_offset = saturating_neg(x_offset);
+        y_offset = saturating_neg(y_offset);
+    }
+
+    // If the child was attached elsewhere, reverse that chain so it now hangs
+    // off the new parent.
+    reverse_cursive_minor_offset(*ctx.buffer, child, direction, parent);
+
+    {
+        auto& positions = ctx.buffer->glyph_positions_mut();
+        GlyphPosition& child_pos = positions[child];
+        child_pos.set_attach_type(attach_type::CURSIVE);
+        const int64_t chain = int64_t(parent) - int64_t(child);
+        child_pos.set_attach_chain(int16_t(chain));
+        // A distance that doesn't fit the chain field leaves the glyph
+        // unattached, as in HarfBuzz. So does -32768, whose reverse doesn't
+        // fit: the chain is negated below and again when it is reversed.
+        if (int64_t(child_pos.get_attach_chain()) != chain || chain == int64_t(INT16_MIN)) {
+            child_pos.set_attach_chain(0);
+        }
+        if (is_horizontal(direction)) {
+            child_pos.y_offset = y_offset;
+        } else {
+            child_pos.x_offset = x_offset;
+        }
+        const int16_t child_chain = child_pos.get_attach_chain();
+        ctx.buffer->or_scratch_flags(Buffer::SCRATCH_FLAG_HAS_GPOS_ATTACHMENT);
+
+        // If the parent was attached to the child, separate them.
+        // https://github.com/harfbuzz/harfbuzz/issues/2469
+        GlyphPosition& parent_pos = positions[parent];
+        if (parent_pos.get_attach_chain() == -child_chain) {
+            parent_pos.set_attach_chain(0);
+            if (is_horizontal(direction)) {
+                parent_pos.y_offset = 0;
+            } else {
+                parent_pos.x_offset = 0;
+            }
+        }
+    }
+    ctx.buffer->set_idx(ctx.buffer->idx() + 1);
+    return true;
+}
+
 bool CachedSubtable::apply_pair_pos2(ApplyContext& ctx, SecondGlyph& second) const {
     const GlyphInfo* cur = ctx.buffer->cur(0);
     if (!cur) return false;
@@ -1018,6 +1276,7 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             }
             if (!is_subst && real_type == 1) ok = read_single_pos(inner, subtable);
             if (!is_subst && real_type == 2) ok = read_pair_pos(inner, subtable);
+            if (!is_subst && real_type == 3) ok = read_cursive_pos(inner, subtable);
         } else if (is_subst && lookup->lookup_type == 1) {
             ok = read_single_subst(data, subtable);
         } else if (is_subst && lookup->lookup_type == 2) {
@@ -1032,6 +1291,8 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             ok = read_single_pos(data, subtable);
         } else if (!is_subst && lookup->lookup_type == 2) {
             ok = read_pair_pos(data, subtable);
+        } else if (!is_subst && lookup->lookup_type == 3) {
+            ok = read_cursive_pos(data, subtable);
         }
 
         if (!ok) continue;

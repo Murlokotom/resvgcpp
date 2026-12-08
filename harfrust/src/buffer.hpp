@@ -130,6 +130,15 @@ public:
     /// Port of `set_serial`.
     void set_serial(uint32_t s) { serial_ = s; }
 
+    /// Port of `HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT`: set once any GPOS
+    /// lookup attaches a glyph, which `position_finish_offsets` checks.
+    static constexpr uint32_t SCRATCH_FLAG_HAS_GPOS_ATTACHMENT = 0x00000008;
+
+    /// Port of `scratch_flags`.
+    [[nodiscard]] uint32_t scratch_flags() const { return scratch_flags_; }
+    void set_scratch_flags(uint32_t v) { scratch_flags_ = v; }
+    void or_scratch_flags(uint32_t v) { scratch_flags_ |= v; }
+
     // ---- contents ---------------------------------------------------------
 
     /// Port of `len`.
@@ -410,7 +419,8 @@ public:
 
     /// Port of `serial`.
     uint32_t serial_ = 0;
-
+    /// Port of `scratch_flags`.
+    uint32_t scratch_flags_ = 0;
     /// Port of `context`: text before and after the buffer, index 0 before.
     uint32_t context_[2][CONTEXT_LENGTH] = {};
     /// Port of `context_len`.
