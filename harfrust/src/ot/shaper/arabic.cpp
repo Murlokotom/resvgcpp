@@ -549,7 +549,7 @@ bool apply_stch_passes(const ShaperFont& font, Buffer& buffer, bool rtl) {
         if (step == MEASURE) {
             if (!buffer.reserve(buffer.len() + extra_glyphs_needed)) break;
         } else {
-            buffer.set_length(new_len);
+            buffer.set_len_raw(new_len);
         }
     }
     return true;

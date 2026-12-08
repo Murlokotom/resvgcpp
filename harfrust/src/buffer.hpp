@@ -197,6 +197,10 @@ public:
 
     /// Port of `set_length`.
     bool set_length(size_t len);
+    /// Port of `buffer.len = n`, a plain field assignment. `set_length` is the
+    /// public HarfBuzz entry and zeroes the new tail; a pass that has just
+    /// written those slots needs the raw form, or it erases its own output.
+    void set_len_raw(size_t len) { len_ = len; }
 
     /// Port of `reserve`.
     bool reserve(size_t size) { return ensure(size); }

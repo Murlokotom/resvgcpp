@@ -224,6 +224,10 @@ using PauseFn = std::optional<bool> (*)(const ShapePlan& plan, const ShaperFont&
 [[nodiscard]] std::optional<bool> syllabic_clear_var(const ShapePlan& plan,
                                                      const ShaperFont& font, Buffer& buffer);
 
+/// Port of `apply_stch`: the `stch` justification stretch, exposed so it can be
+/// driven directly (no corpus font has the feature).
+void apply_stch(const ShaperFont& font, Buffer& buffer);
+
 /// Port of `categorize`: picks the shaper for a script.
 ///
 /// `gsub_script` is the script tag the font's GSUB actually selected, which
