@@ -21,6 +21,7 @@
 #include "buffer.hpp"
 #include "direction.hpp"
 #include "script.hpp"
+#include "shaper_font.hpp"
 #include "tag.hpp"
 
 namespace harfrust::ot {
@@ -96,6 +97,7 @@ struct OtShaper {
 /// file named after its Rust source.
 extern const OtShaper DEFAULT_SHAPER;
 extern const OtShaper HEBREW_SHAPER;
+extern const OtShaper HANGUL_SHAPER;
 
 /// Port of `hebrew.rs`'s `compose`: Hebrew presentation-form shaping on top of
 /// Unicode composition.
@@ -104,6 +106,14 @@ extern const OtShaper HEBREW_SHAPER;
 /// `plan.has_gpos_mark`, so the port takes that as a parameter instead.
 [[nodiscard]] std::optional<uint32_t> hebrew_compose(uint32_t a, uint32_t b,
                                                      bool has_gpos_mark);
+
+/// Port of `hangul.rs`'s `preprocess_text_hangul`: chooses between a
+/// syllable's precomposed, partially precomposed and fully decomposed forms,
+/// and gives the resulting jamo their `ljmo`/`vjmo`/`tjmo` feature.
+///
+/// Rust's hook takes the plan and the font; this one only needs the font.
+[[nodiscard]] std::optional<bool> preprocess_text_hangul(Buffer& buffer,
+                                                         const ShaperFont& font);
 
 /// Port of `categorize`: picks the shaper for a script.
 ///

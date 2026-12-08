@@ -331,6 +331,8 @@ public:
     /// `unsafe_to_break` fallback.
     void merge_clusters(size_t start, size_t end);
     void merge_out_clusters(size_t start, size_t end);
+    /// Port of `merge_out_grapheme_clusters`.
+    void merge_out_grapheme_clusters(size_t start, size_t end);
     void unsafe_to_break(size_t start, size_t end);
     /// Port of `unsafe_to_break_from_outbuffer`: the range is output-buffer
     /// indices, split across the out-buffer and the remaining input.

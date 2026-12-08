@@ -1,0 +1,66 @@
+// Port of harfrust-0.16.1/src/shaper_font.rs, the part the shapers need.
+//
+// Upstream `ShaperFont` wraps a `skrifa::Font` plus a scale and a handful of
+// caches. The port reaches `read-fonts` directly; the surface here is what the
+// shapers call: `nominal_glyph`, `has_glyph`, `glyph_h_advance` and
+// `units_per_em`. The advance is in font units, which is what the port's
+// `Scale` treats as its input (and what `usvg` asks for).
+
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "font_data.hpp"
+#include "tables/cmap.hpp"
+#include "tables/head.hpp"
+#include "tables/hhea.hpp"
+#include "tables/hmtx.hpp"
+#include "tables/maxp.hpp"
+#include "types.hpp"
+
+namespace harfrust {
+
+/// Port of `ShaperFont`, restricted to the queries the shapers make.
+class ShaperFont {
+public:
+    /// Port of `ShaperFont::new`. `data` must outlive the font.
+    explicit ShaperFont(std::span<const uint8_t> data, uint32_t index = 0);
+
+    /// Virtual only so a test can supply a synthetic font: the shaper logic
+    /// depends on *which* codepoints a face covers, and the corpus has no CJK
+    /// face to exercise the branches with. Production subclasses are not
+    /// intended and none exist.
+    virtual ~ShaperFont() = default;
+
+    /// Port of `nominal_glyph`: the glyph a codepoint maps to, if any.
+    [[nodiscard]] virtual std::optional<uint32_t> nominal_glyph(uint32_t codepoint) const;
+
+    /// Port of `has_glyph`: whether the font maps the codepoint to a non-zero
+    /// glyph.
+    ///
+    /// Upstream returns `nominal_glyph(codepoint).is_some()`, and its
+    /// `nominal_glyph` already treats glyph 0 as "not mapped" for a codepoint
+    /// other than U+0000 — which the port's `map_codepoint` reproduces — so the
+    /// two agree.
+    [[nodiscard]] virtual bool has_glyph(uint32_t codepoint) const {
+        return nominal_glyph(codepoint).has_value();
+    }
+
+    /// Port of `glyph_h_advance`, in font units.
+    [[nodiscard]] virtual int32_t glyph_h_advance(uint32_t glyph) const;
+
+    /// Port of `units_per_em`.
+    [[nodiscard]] virtual uint16_t units_per_em() const { return units_per_em_; }
+
+private:
+    std::span<const uint8_t> data_;
+    read_fonts::tables::cmap::CmapSubtable cmap_;
+    bool has_cmap_ = false;
+    read_fonts::tables::hmtx::GlyphMetricRecords h_metrics_;
+    uint16_t units_per_em_ = 1000;
+};
+
+} // namespace harfrust

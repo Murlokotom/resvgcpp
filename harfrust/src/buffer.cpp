@@ -38,6 +38,11 @@ constexpr bool is_monotone(ClusterLevel l) {
     return l == ClusterLevel::MonotoneGraphemes || l == ClusterLevel::MonotoneCharacters;
 }
 
+/// Port of `ClusterLevel::is_graphemes`.
+constexpr bool is_graphemes(ClusterLevel l) {
+    return l == ClusterLevel::MonotoneGraphemes || l == ClusterLevel::Graphemes;
+}
+
 } // namespace
 
 void Buffer::clear() {
@@ -753,6 +758,15 @@ void Buffer::infos_set_glyph_flags(bool out_info, size_t start, size_t end,
             ++i;
         }
     }
+}
+
+void Buffer::merge_out_grapheme_clusters(size_t start, size_t end) {
+    if (end - start < 2) return;
+    if (!is_graphemes(cluster_level_from(cluster_level_))) {
+        unsafe_to_break_from_outbuffer(start, end);
+        return;
+    }
+    merge_out_clusters_impl(start, end);
 }
 
 void Buffer::merge_clusters_impl(size_t start, size_t end) {    max_ops_ -= static_cast<int32_t>(end - start);

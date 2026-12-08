@@ -186,6 +186,10 @@ struct GlyphInfo {
     /// Port of `normalize.rs`'s normalizer glyph index
     /// (`NORMALIZER_GLYPH_INDEX_VAR`, u32, word 1).
     uint32_t normalizer_glyph_index = 0;
+    /// Port of `HANGUL_SHAPING_FEATURE_VAR`, an alias of
+    /// `OT_SHAPER_VAR_U8_AUXILIARY_VAR` (u8, word 2, index 3). Holds which jamo
+    /// class the glyph is, so `setup_masks` can pick `ljmo`/`vjmo`/`tjmo`.
+    uint8_t hangul_shaping_feature = 0;
 
     // ---- accessors -------------------------------------------------------
     // Each pair is one `declare_buffer_var!` expansion upstream.
@@ -202,6 +206,9 @@ struct GlyphInfo {
         return normalizer_glyph_index;
     }
     void set_normalizer_glyph_index(uint32_t v) { normalizer_glyph_index = v; }
+    /// Port of the `hangul_shaping_feature` accessor pair.
+    [[nodiscard]] uint8_t get_hangul_shaping_feature() const { return hangul_shaping_feature; }
+    void set_hangul_shaping_feature(uint8_t v) { hangul_shaping_feature = v; }
 
     // ---- glyph flags (port of `GlyphInfo::flags` and friends) ------------
 

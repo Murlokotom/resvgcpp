@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "fixed.hpp"
 #include "font_data.hpp"
 #include "types.hpp"
 #include "version.hpp"
