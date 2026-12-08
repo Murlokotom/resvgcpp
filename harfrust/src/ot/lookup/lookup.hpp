@@ -61,6 +61,11 @@ enum class SubtableKind : uint8_t {
     MarkLigPos,
     /// GPOS lookup type 6: mark-to-mark attachment.
     MarkMarkPos,
+    /// Context/chained-context by glyph or class sequences (formats 1, 2, 4, 5
+    /// of both tables).
+    ChainContextRules,
+    /// Context/chained-context by coverage (formats 3 and 6 of both tables).
+    ChainContextCoverage,
 };
 
 /// Port of `gsub::SingleSubst1` (the format-1 mapping, applied as `+delta`).
@@ -257,6 +262,55 @@ struct MarkMarkPos {
     AnchorRows marks2;
 };
 
+/// One parsed context rule: the three value sequences and its lookup records.
+///
+/// Port of `ParsedRule`. `backtrack`, `input` and `lookahead` hold rule values
+/// (glyph ids or classes depending on the subtable); `input` excludes the first
+/// glyph, which the coverage already matched.
+struct ParsedRule {
+    std::vector<uint32_t> backtrack;
+    std::vector<uint32_t> input;
+    std::vector<uint32_t> lookahead;
+    std::vector<SequenceLookupRecord> records;
+    bool chained = false;
+};
+
+/// A rule set: the rules that start at one covered glyph or class.
+struct RuleSet {
+    std::vector<ParsedRule> rules;
+};
+
+/// Port of `RuleLayout`.
+struct RuleLayout {
+    bool chained = false;
+    uint8_t offset_width = 2;
+};
+
+/// Port of `ChainContext1` / `ChainContext2`: the rule-based formats.
+struct ChainContextRules {
+    /// One rule set per covered glyph (or class for the class-based formats).
+    std::vector<RuleSet> rule_sets;
+    RuleLayout layout;
+    /// For the class-based formats: the three class definitions. None for the
+    /// glyph-based ones.
+    bool uses_classes = false;
+    ClassDef backtrack_class;
+    ClassDef input_class;
+    ClassDef lookahead_class;
+};
+
+/// Port of `ChainContext3`: the coverage-based formats.
+///
+/// `coverage` is the first input coverage (the one the lookup's `index` came
+/// from); `inputs` holds the rest.
+struct ChainContextCoverage {
+    std::vector<Coverage> inputs;
+    std::vector<Coverage> backtrack;
+    std::vector<Coverage> lookahead;
+    std::vector<SequenceLookupRecord> records;
+    bool chained = false;
+};
+
 /// Port of `SecondGlyph`: the result of finding the glyph after the current
 /// one, cached so a lookup's subtables share one search.
 struct SecondGlyph {
@@ -305,6 +359,10 @@ public:
     MarkLigPos mark_lig;
     /// MarkMarkPos payload.
     MarkMarkPos mark_mark;
+    /// ChainContextRules payload.
+    ChainContextRules chain_rules;
+    /// ChainContextCoverage payload.
+    ChainContextCoverage chain_coverage;
 
     /// Port of `coverage_index`.
     [[nodiscard]] std::optional<uint32_t> coverage_index(uint32_t glyph) const {
@@ -337,6 +395,10 @@ public:
     bool apply_mark_base_pos(ApplyContext& ctx, uint32_t index) const;
     bool apply_mark_lig_pos(ApplyContext& ctx, uint32_t index) const;
     bool apply_mark_mark_pos(ApplyContext& ctx, uint32_t index) const;
+    /// Port of `ChainContext1::apply` / `ChainContext2::apply`.
+    bool apply_chain_rules(ApplyContext& ctx, uint32_t index) const;
+    /// Port of `ChainContext3::apply`.
+    bool apply_chain_coverage(ApplyContext& ctx, uint32_t index) const;
 };
 
 /// Port of `CachedLookup`.
