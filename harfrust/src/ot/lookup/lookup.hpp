@@ -428,6 +428,53 @@ public:
     std::optional<bool> apply_with_second(ApplyContext& ctx, SecondGlyph& second) const;
 };
 
+// ---- internal API shared between the port's lookup files -------------------
+//
+// Upstream these live in one crate module, so the Rust compiler lets `mod.rs`,
+// `build.rs`, `gsub.rs`, `gpos.rs` and `context.rs` call each other freely. The
+// C++ port keeps them in separate translation units to mirror the file layout,
+// so the few cross-file helpers are declared here.
+
+/// Port of `resolve_anchor`: an anchor's design-unit coordinates. Used by the
+/// cursive and mark readers (`build.rs`) and by their appliers (`gpos.rs`).
+[[nodiscard]] std::optional<Anchor> resolve_anchor(std::span<const uint8_t> data, size_t at);
+
+/// Port of `AnchorRows::read`.
+[[nodiscard]] AnchorRows anchor_rows_read(std::span<const uint8_t> data, size_t count_width,
+                                          uint16_t columns, size_t width);
+
+/// Port of `AnchorRows::get`.
+[[nodiscard]] std::optional<Anchor> anchor_rows_get(const AnchorRows& rows, size_t row,
+                                                    size_t column);
+
+/// Port of `Marks::get`.
+[[nodiscard]] std::optional<std::pair<Anchor, size_t>> marks_get(const Marks& marks,
+                                                                 size_t index);
+
+/// Port of `Rules::read` for a whole rule-set array.
+void read_rule_sets(std::span<const uint8_t> data, size_t sets_count,
+                    const RuleLayout& layout, size_t width, size_t sets_offsets_at,
+                    std::vector<RuleSet>& out);
+
+/// Reads a count and that many coverage offsets.
+[[nodiscard]] std::vector<Coverage> read_coverage_list(std::span<const uint8_t> data,
+                                                       size_t count_at);
+
+/// Port of `apply_value`: adds a value record to a glyph's position.
+bool apply_value(ApplyContext& ctx, size_t idx, const ValueRecord& record);
+
+/// Port of `attach_mark`: records a mark's attachment to a base.
+bool attach_mark(ApplyContext& ctx, const Anchor& base_anchor, const Anchor& mark_anchor,
+                 size_t base_pos);
+
+/// Port of `cross_offset`: the cross-direction offset along an attachment chain.
+[[nodiscard]] std::optional<int32_t> cross_offset(const Buffer& buffer, size_t start,
+                                                  bool reversed);
+
+/// Port of `apply_pair`: applies a pair's two value records.
+bool apply_pair(ApplyContext& ctx, size_t second_index, size_t buf_idx,
+                const ValueRecord& value1, const ValueRecord& value2);
+
 /// Builds the cached form of lookup `index` from a parsed table.
 ///
 /// Port of `cache_lookup` for the subtable kinds the port supports. A lookup
