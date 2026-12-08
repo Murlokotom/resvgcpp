@@ -4,6 +4,7 @@ add_library(read-fonts
   src/model/style.cpp
   src/tables/cbdt.cpp
   src/tables/cmap.cpp
+  src/tables/gdef.cpp
   src/tables/glyf.cpp
   src/tables/glyf/outline/path.cpp
   src/tables/glyf/outline/load.cpp

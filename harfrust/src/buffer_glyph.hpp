@@ -13,11 +13,26 @@
 #include <vector>
 
 #include "ot/map.hpp"
+#include "unicode/mod.hpp"
 
 namespace harfrust {
 
 /// Port of `Mask` where the shaper deals with glyph flags.
 using GlyphMask = uint32_t;
+
+/// Port of the `UnicodeProps` bit constants (the `bitflags` block in
+/// `buffer.rs`). Named `unicode_props_bits` because the struct member is called
+/// `unicode_props`.
+namespace unicode_props_bits {
+inline constexpr uint16_t GENERAL_CATEGORY = 0x001F;
+inline constexpr uint16_t IGNORABLE = 0x0020;
+inline constexpr uint16_t HIDDEN = 0x0040;
+inline constexpr uint16_t CONTINUATION = 0x0080;
+inline constexpr uint16_t CF_ZWJ = 0x0100;
+inline constexpr uint16_t CF_ZWNJ = 0x0200;
+inline constexpr uint16_t CF_VS = 0x0400;
+inline constexpr uint16_t CF_AAT_DELETED = 0x0800;
+} // namespace unicode_props_bits
 
 /// Port of `GlyphFlags`: cluster properties reported after shaping.
 ///
@@ -204,9 +219,161 @@ struct GlyphInfo {
     [[nodiscard]] constexpr bool safe_to_insert_tatweel() const {
         return flags().is_safe_to_insert_tatweel();
     }
+
+    // ---- Unicode props (port of `impl GlyphInfo` in ot/layout.rs) --------
+    // Rust puts these in `ot/layout.rs`; C++ cannot add members to a struct
+    // from another header, so they live beside the fields they read. The file
+    // that mirrors them upstream is noted on each group.
+
+    /// Port of `set_general_category`: replaces the low five bits, keeping the
+    /// rest of the low byte.
+    void set_general_category(unicode::GeneralCategory gen_cat) {
+        const uint16_t n = uint16_t(gen_cat.value) |
+                           (unicode_props & uint16_t(0xFF & ~unicode_props_bits::GENERAL_CATEGORY));
+        unicode_props = n;
+    }
+    /// Port of `general_category`.
+    [[nodiscard]] unicode::GeneralCategory general_category() const {
+        return unicode::GeneralCategory{
+            uint8_t(unicode_props & unicode_props_bits::GENERAL_CATEGORY)};
+    }
+    /// Port of `is_unicode_mark`.
+    [[nodiscard]] bool is_unicode_mark() const { return general_category().is_mark(); }
+    /// Port of `set_modified_combining_class`.
+    void set_modified_combining_class(uint8_t modified_class) {
+        if (!is_unicode_mark()) return;
+        unicode_props = uint16_t((uint16_t(modified_class) << 8) | (unicode_props & 0xFF));
+    }
+    /// Port of `modified_combining_class`.
+    [[nodiscard]] uint8_t modified_combining_class() const {
+        return is_unicode_mark() ? uint8_t(unicode_props >> 8) : 0;
+    }
+    /// Port of `is_unicode_space`.
+    [[nodiscard]] bool is_unicode_space() const {
+        return general_category() == unicode::GeneralCategory::SPACE_SEPARATOR;
+    }
+    /// Port of `set_unicode_space_fallback_type`.
+    void set_unicode_space_fallback_type(uint8_t s) {
+        if (!is_unicode_space()) return;
+        unicode_props = uint16_t((uint16_t(s) << 8) | (unicode_props & 0xFF));
+    }
+    /// Port of `unicode_space_fallback_type`.
+    [[nodiscard]] uint8_t unicode_space_fallback_type() const {
+        return is_unicode_space() ? uint8_t(unicode_props >> 8) : 0;
+    }
+    /// Port of `is_variation_selector`.
+    [[nodiscard]] bool is_variation_selector() const {
+        const bool a = general_category() == unicode::GeneralCategory::FORMAT;
+        const bool b = (unicode_props & unicode_props_bits::CF_VS) != 0;
+        return a && b;
+    }
+    /// Port of `is_default_ignorable`.
+    [[nodiscard]] bool is_default_ignorable() const {
+        const bool n = (unicode_props & unicode_props_bits::IGNORABLE) != 0;
+        return n && !substituted();
+    }
+    /// Port of `_set_default_ignorable`.
+    void set_default_ignorable() { unicode_props |= unicode_props_bits::IGNORABLE; }
+    /// Port of `clear_default_ignorable`.
+    void clear_default_ignorable() {
+        unicode_props &= uint16_t(~unicode_props_bits::IGNORABLE);
+    }
+    /// Port of `is_hidden`.
+    [[nodiscard]] bool is_hidden() const {
+        return (unicode_props & unicode_props_bits::HIDDEN) != 0;
+    }
+    /// Port of `is_continuation`.
+    [[nodiscard]] bool is_continuation() const {
+        return (unicode_props & unicode_props_bits::CONTINUATION) != 0;
+    }
+    /// Port of `set_continuation`.
+    void set_continuation() { unicode_props |= unicode_props_bits::CONTINUATION; }
+    /// Port of `clear_continuation`.
+    void clear_continuation() { unicode_props &= uint16_t(~unicode_props_bits::CONTINUATION); }
+    /// Port of `is_unicode_format`.
+    [[nodiscard]] bool is_unicode_format() const {
+        return general_category() == unicode::GeneralCategory::FORMAT;
+    }
+    /// Port of `is_zwnj`.
+    [[nodiscard]] bool is_zwnj() const {
+        return is_unicode_format() && (unicode_props & unicode_props_bits::CF_ZWNJ) != 0;
+    }
+    /// Port of `is_zwj`.
+    [[nodiscard]] bool is_zwj() const {
+        return is_unicode_format() && (unicode_props & unicode_props_bits::CF_ZWJ) != 0;
+    }
+
+    // ---- glyph props (port of `impl GlyphInfo` in ot/layout.rs) ----------
+
+    /// Port of `IS_LIG_BASE`: bit 4 of `lig_props` marks a ligature glyph.
+    static constexpr uint8_t IS_LIG_BASE = 0x10;
+
+    /// Port of `set_lig_props_for_ligature`.
+    void set_lig_props_for_ligature(uint8_t lig_id, uint8_t lig_num_comps) {
+        lig_props = uint8_t((lig_id << 5) | IS_LIG_BASE | (lig_num_comps & 0x0F));
+    }
+    /// Port of `set_lig_props_for_mark`.
+    void set_lig_props_for_mark(uint8_t lig_id, uint8_t lig_comp) {
+        lig_props = uint8_t((lig_id << 5) | (lig_comp & 0x0F));
+    }
+    /// Port of `set_lig_props_for_component`.
+    void set_lig_props_for_component(uint8_t comp) { set_lig_props_for_mark(0, comp); }
+    /// Port of `lig_id`.
+    [[nodiscard]] uint8_t lig_id() const { return uint8_t(lig_props >> 5); }
+    /// Port of `ligated_internal`.
+    [[nodiscard]] bool ligated_internal() const { return (lig_props & IS_LIG_BASE) != 0; }
+    /// Port of `lig_comp`.
+    [[nodiscard]] uint8_t lig_comp() const {
+        return ligated_internal() ? 0 : uint8_t(lig_props & 0x0F);
+    }
+    /// Port of `lig_num_comps`.
+    [[nodiscard]] uint8_t lig_num_comps() const {
+        if ((glyph_props & glyph_props::LIGATURE) != 0 && ligated_internal()) {
+            return uint8_t(lig_props & 0x0F);
+        }
+        return 1;
+    }
+    /// Port of `lig_num_comps_in_ligation`.
+    [[nodiscard]] uint8_t lig_num_comps_in_ligation() const {
+        if (multiplied() && lig_comp() != 0) return 0;
+        return lig_num_comps();
+    }
+    /// Port of `is_base_glyph`.
+    [[nodiscard]] bool is_base_glyph() const {
+        return (glyph_props & glyph_props::BASE_GLYPH) != 0;
+    }
+    /// Port of `is_ligature`.
+    [[nodiscard]] bool is_ligature() const {
+        return (glyph_props & glyph_props::LIGATURE) != 0;
+    }
+    /// Port of `is_mark`.
+    [[nodiscard]] bool is_mark() const {
+        return (glyph_props & glyph_props::MARK) != 0;
+    }
+    /// Port of `substituted`.
+    [[nodiscard]] bool substituted() const {
+        return (glyph_props & glyph_props::SUBSTITUTED) != 0;
+    }
+    /// Port of `ligated`.
+    [[nodiscard]] bool ligated() const {
+        return (glyph_props & glyph_props::LIGATED) != 0;
+    }
+    /// Port of `multiplied`.
+    [[nodiscard]] bool multiplied() const {
+        return (glyph_props & glyph_props::MULTIPLIED) != 0;
+    }
+    /// Port of `ligated_and_didnt_multiply`.
+    [[nodiscard]] bool ligated_and_didnt_multiply() const {
+        return ligated() && !multiplied();
+    }
+    /// Port of `clear_ligated_and_multiplied`.
+    void clear_ligated_and_multiplied() {
+        glyph_props &= uint16_t(~(glyph_props::LIGATED | glyph_props::MULTIPLIED));
+    }
 };
 
-// `GlyphFlags` is declared above `GlyphInfo`, so these can use it directly.
+// `GlyphFlags` and `GlyphInfo` are declared above; the Unicode bit constants
+// they use come from `unicode_props` in this header's namespace.
 
 
 } // namespace harfrust

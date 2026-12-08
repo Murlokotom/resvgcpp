@@ -149,10 +149,12 @@ Source: crate `harfrust` 0.16.1.
   `hb_buffer_add_utf8`.
 * `PORTED` (**in progress**). The in-tree C++ port of `harfrust`, same
   `harfrust::` API, no external shaping library. Done so far: tags, scripts,
-  directions, features, languages, the Unicode property layer, the Buffer, the
-  GSUB/GPOS layout headers and Coverage/ClassDef. Not done: the lookup
-  implementations and the shapers, so configuring with `PORTED` stops with an
-  explicit error instead of building a library that cannot shape text.
+  directions, features, languages, the Unicode property layer, the Buffer
+  (including its in-place output mode), `SetDigest`, the GSUB/GPOS layout
+  headers, Coverage/ClassDef and `OtData` (GDEF glyph classes and mark sets).
+  Not done: the lookup application core and the shapers, so configuring with
+  `PORTED` stops with an explicit error instead of building a library that
+  cannot shape text.
 
 **Two CMake targets** because both backends define the same `harfrust::`
 symbols (that is the point of a drop-in backend) and cannot share a library:

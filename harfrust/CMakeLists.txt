@@ -56,6 +56,7 @@ set(_harfrust_ported_sources
   src/ot/layout.cpp
   src/ot/mod.cpp
   src/ot/map.cpp
+  src/ot/data.cpp
 )
 
 add_library(harfrust-ported STATIC ${_harfrust_ported_sources})
