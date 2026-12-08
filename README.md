@@ -57,7 +57,8 @@ Requirements:
 
 * CMake ≥ 3.20
 * A C++20 compiler (GCC 11+, Clang 14+, MSVC 19.30+)
-* pkg-config and HarfBuzz development files
+* pkg-config and HarfBuzz development files (unless
+  `-DRESVGCPP_HARFRUST=PORTED`, which is not usable yet — see below)
 * zlib
 
 ```sh
@@ -67,6 +68,22 @@ cmake --build build
 
 On Windows the project is developed against **MSYS2 UCRT64**; put
 `C:\msys64\ucrt64\bin` on `PATH` so CMake finds pkg-config, HarfBuzz and zlib.
+
+### Text shaping backend
+
+`harfrust` is the only crate with a choice of implementation:
+
+| `RESVGCPP_HARFRUST` | Meaning |
+|---|---|
+| `HARFBUZZ` (default) | Link the system HarfBuzz 15.2.0, which the Rust `harfrust` crate documents itself as matching |
+| `PORTED` | Use the in-tree C++ port of `harfrust`; no external shaping library |
+
+`PORTED` is the long-term target and is filled in stage by stage: the value
+types, buffer plumbing, GSUB/GPOS table readers and layout headers are in place,
+the lookup implementations and shapers are not. Configuring with `PORTED` today
+stops with an explicit message rather than producing a library that cannot shape
+text; the switch exists so the two backends can be selected without touching any
+other flag once the port lands.
 
 ### Library type
 

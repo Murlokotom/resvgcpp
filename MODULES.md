@@ -140,10 +140,19 @@ Status: **ported (harness)**.
 
 Source: crate `harfrust` 0.16.1.
 
-**Linked, not ported.** The Rust crate states "Matches HarfBuzz 15.2.0", and this
-port links HarfBuzz 15.2.0 configured in font units (`hb_font_set_scale(upem,
-upem)`), which is exactly what `harfrust::Scale::default()` does. Clusters are
-byte offsets because the port uses `hb_buffer_add_utf8`.
+**Two interchangeable backends**, selected by `RESVGCPP_HARFRUST`:
+
+* `HARFBUZZ` (default, **linked, not ported**). The Rust crate states "Matches
+  HarfBuzz 15.2.0", and this backend links HarfBuzz 15.2.0 configured in font
+  units (`hb_font_set_scale(upem, upem)`), which is exactly what
+  `harfrust::Scale::default()` does. Clusters are byte offsets because it uses
+  `hb_buffer_add_utf8`.
+* `PORTED` (**in progress**). The in-tree C++ port of `harfrust`, same
+  `harfrust::` API, no external shaping library. Done so far: tags, scripts,
+  directions, features, languages, buffer plumbing, Coverage/ClassDef, and the
+  GSUB/GPOS layout headers. Not done: the lookup implementations and the
+  shapers, so configuring with `PORTED` stops with an explicit error instead of
+  building a library that cannot shape text.
 
 Status: **linked**. See `PORTING_PLAN.md` for the plan to port it.
 
