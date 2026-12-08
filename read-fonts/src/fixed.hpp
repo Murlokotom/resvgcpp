@@ -232,6 +232,13 @@ struct F48Dot16 {
     static constexpr F48Dot16 from_bits(int64_t b) { return F48Dot16(b); }
     static constexpr F48Dot16 from_i32(int32_t v) { return F48Dot16(int64_t(v) << 16); }
 
+    /// Port of the `float_conv!` `from_f64`: `(x * ONE as f64 + frac) as _`
+    /// with `frac` = `+0.5` for a positive sign bit and `-0.5` otherwise.
+    static F48Dot16 from_f64(double x) {
+        const double frac = (std::signbit(x) ? 0.0 : 1.0) - 0.5;
+        return F48Dot16(detail::float_to_int<int64_t>(x * 65536.0 + frac));
+    }
+
     constexpr F48Dot16 operator+(const F48Dot16& o) const { return F48Dot16(bits + o.bits); }
     constexpr F48Dot16 operator-(const F48Dot16& o) const { return F48Dot16(bits - o.bits); }
     constexpr F48Dot16 operator-() const { return F48Dot16(int64_t(uint64_t(0) - uint64_t(bits))); }

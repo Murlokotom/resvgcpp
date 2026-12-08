@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "font_data.hpp"
+#include "model/glyph_metrics.hpp"
+#include "scale.hpp"
 #include "tables/cmap.hpp"
 #include "tables/head.hpp"
 #include "tables/hhea.hpp"
@@ -52,6 +54,13 @@ public:
     /// Port of `glyph_h_advance`, in font units.
     [[nodiscard]] virtual int32_t glyph_h_advance(uint32_t glyph) const;
 
+    /// Port of `glyph_v_advance`, in font units and already negated the way
+    /// HarfBuzz reports a downward advance.
+    [[nodiscard]] virtual int32_t glyph_v_advance(uint32_t glyph) const;
+
+    /// Port of `glyph_extents`, in font units with `height` pointing down.
+    [[nodiscard]] virtual std::optional<GlyphExtents> glyph_extents(uint32_t glyph) const;
+
     /// Port of `units_per_em`.
     [[nodiscard]] virtual uint16_t units_per_em() const { return units_per_em_; }
 
@@ -60,6 +69,11 @@ private:
     read_fonts::tables::cmap::CmapSubtable cmap_;
     bool has_cmap_ = false;
     read_fonts::tables::hmtx::GlyphMetricRecords h_metrics_;
+    /// Port of `ShaperFont::glyph_metrics`: the scaled metrics of one glyph.
+    std::optional<read_fonts::model::GlyphMetrics> glyph_metrics_;
+    /// Port of `ShaperFont::scale`: `Scale::default()`, which is identity
+    /// (`harfrust` shapes in font units).
+    Scale scale_;
     uint16_t units_per_em_ = 1000;
 };
 

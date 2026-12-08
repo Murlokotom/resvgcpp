@@ -2,6 +2,7 @@
 
 #include "shaper_font.hpp"
 
+#include "saturating.hpp"
 #include "table_provider.hpp"
 
 namespace harfrust {
@@ -29,6 +30,11 @@ ShaperFont::ShaperFont(std::span<const uint8_t> data, uint32_t index) : data_(da
         metrics.has_value()) {
         h_metrics_ = *metrics;
     }
+
+    // Port of `ShaperFont::glyph_metrics`: built on first use upstream, but it
+    // reads the same tables the constructor already touches, so the port builds
+    // it eagerly and the accessors stay `const`.
+    glyph_metrics_.emplace(read_fonts::model::GlyphMetrics::new_(*file));
 }
 
 std::optional<uint32_t> ShaperFont::nominal_glyph(uint32_t codepoint) const {
@@ -46,6 +52,30 @@ int32_t ShaperFont::glyph_h_advance(uint32_t glyph) const {
     const auto advance =
         h_metrics_.advance(read_fonts::types::GlyphId{static_cast<uint16_t>(glyph)});
     return advance.has_value() ? int32_t(*advance) : 0;
+}
+
+int32_t ShaperFont::glyph_v_advance(uint32_t glyph) const {
+    if (!glyph_metrics_.has_value()) return 0;
+    // Port of `default_glyph_v_advance`: a font with no vertical metrics stacks
+    // glyphs by its horizontal line instead, and `v_advance_exact` already does
+    // that. The result is negated because a vertical advance runs downward.
+    const auto advance = glyph_metrics_->v_advance_exact(read_fonts::types::GlyphId{glyph});
+    return saturating_neg_i32(scale_.clamp_y_advance(advance.to_i32()));
+}
+
+std::optional<GlyphExtents> ShaperFont::glyph_extents(uint32_t glyph) const {
+    if (!glyph_metrics_.has_value()) return std::nullopt;
+    const auto exact = glyph_metrics_->extents_exact(read_fonts::types::GlyphId{glyph});
+    if (!exact.has_value()) return std::nullopt;
+    // Port of `default_glyph_extents`: the font's box is measured downward from
+    // `y_bearing`, while `GlyphExtents` here counts upward, so the height is
+    // negated before scaling.
+    GlyphExtents raw;
+    raw.x_bearing = exact->x_bearing.to_i32();
+    raw.y_bearing = exact->y_bearing.to_i32();
+    raw.width = exact->width.to_i32();
+    raw.height = saturating_neg_i32(exact->height.to_i32());
+    return scale_.scale_extents(raw);
 }
 
 } // namespace harfrust

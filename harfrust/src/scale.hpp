@@ -64,6 +64,10 @@ public:
     }
 
     /// Port of `scale_extents`.
+    ///
+    /// This is read-fonts' `Scale::scale_glyph_extents` (the same Rust source,
+    /// reached through the trait impl in `scale.rs`): the corners are rounded
+    /// outward so a box around fractional outlines stays tight.
     [[nodiscard]] GlyphExtents scale_extents(const GlyphExtents& extents) const {
         GlyphExtents out = extents;
         const float x1 = static_cast<float>(extents.x_bearing) * x_multf_;

@@ -72,6 +72,7 @@ set(_harfrust_ported_sources
   src/ot/shaper/arabic.cpp
   src/shaper_font.cpp
   src/normalize.cpp
+  src/fallback.cpp
   src/ot/gpos/mod.cpp
 )
 

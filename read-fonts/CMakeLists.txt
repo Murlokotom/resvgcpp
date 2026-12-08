@@ -1,6 +1,7 @@
 add_library(read-fonts
   src/font.cpp
   src/model/metrics.cpp
+  src/model/glyph_metrics.cpp
   src/model/style.cpp
   src/tables/cbdt.cpp
   src/tables/cmap.cpp
