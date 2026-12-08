@@ -13,6 +13,15 @@
 # The switch is per-backend on purpose: a consumer that already links HarfBuzz
 # should not have to rebuild it from a port, and a consumer that wants a single
 # self-contained binary should not have to ship HarfBuzz.
+#
+# Because both backends define the *same* `harfrust::` symbols (that is the
+# point), they cannot live in one library. Two targets:
+#
+#   harfrust-ported   the in-tree port, always built, no HarfBuzz dependency
+#   harfrust          the backend a consumer links, selected by the option
+#
+# The port's own tests link `harfrust-ported` directly so they keep running
+# while `harfrust` still resolves to the HarfBuzz shim.
 
 set(RESVGCPP_HARFRUST "HARFBUZZ" CACHE STRING
   "Text shaping backend: HARFBUZZ (system library) or PORTED (in-tree port)")
@@ -26,40 +35,61 @@ endif()
 if(RESVGCPP_HARFRUST STREQUAL "PORTED")
   message(FATAL_ERROR
     "RESVGCPP_HARFRUST=PORTED is not usable yet: the shaping core is still being "
-    "ported (the value types, buffer plumbing and the GSUB/GPOS table readers are "
-    "done; the lookup implementations and shapers are not). Build with "
-    "RESVGCPP_HARFRUST=HARFBUZZ, or see PORTING_STATUS.md for the current stage.")
+    "ported (the value types, buffer plumbing, Unicode property layer and the "
+    "GSUB/GPOS table readers are done; the lookup implementations and shapers "
+    "are not). Build with RESVGCPP_HARFRUST=HARFBUZZ, or see PORTING_STATUS.md "
+    "for the current stage.")
 endif()
 
-# Sources shared by both backends: the value types (tag, script, direction,
-# feature, language) and the layout table readers.
-set(_harfrust_common_sources
+# ---------------------------------------------------------------------------
+# The ported implementation
+# ---------------------------------------------------------------------------
+
+# Files mirroring the Rust crate's own layout. Everything here is the faithful
+# port; `lib.cpp` (the HarfBuzz shim) is deliberately not part of it.
+set(_harfrust_ported_sources
   src/script.cpp
   src/feature.cpp
+  src/buffer.cpp
+  src/unicode/mod.cpp
   src/ot/lookup/coverage.cpp
   src/ot/layout.cpp
   src/ot/mod.cpp
   src/ot/map.cpp
 )
 
-add_library(harfrust
-  src/lib.cpp
-  ${_harfrust_common_sources}
-)
+add_library(harfrust-ported STATIC ${_harfrust_ported_sources})
+
+target_include_directories(harfrust-ported PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/resvgcpp>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/resvgcpp/harfrust/src>)
+
+# The ported side needs the ported `read-fonts` for the table readers and
+# nothing else: no HarfBuzz, by design.
+target_link_libraries(harfrust-ported PUBLIC read-fonts)
+
+# ---------------------------------------------------------------------------
+# The backend a consumer links
+# ---------------------------------------------------------------------------
+
+add_library(harfrust src/lib.cpp)
 
 target_include_directories(harfrust PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/resvgcpp>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/resvgcpp/harfrust/src>)
 
-# HarfBuzz supplies shaping in HARFBUZZ mode; `read-fonts` is needed either way
-# for the table readers.
+# HarfBuzz supplies shaping in HARFBUZZ mode; `read-fonts` is needed for the
+# table readers the shim shares with the port.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
 target_link_libraries(harfrust PUBLIC PkgConfig::HARFBUZZ read-fonts)
 
-if(MSVC)
-  target_compile_options(harfrust PRIVATE /W4)
-else()
-  target_compile_options(harfrust PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+foreach(_target harfrust harfrust-ported)
+  if(MSVC)
+    target_compile_options(${_target} PRIVATE /W4)
+  else()
+    target_compile_options(${_target} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+endforeach()

@@ -149,12 +149,46 @@ Source: crate `harfrust` 0.16.1.
   `hb_buffer_add_utf8`.
 * `PORTED` (**in progress**). The in-tree C++ port of `harfrust`, same
   `harfrust::` API, no external shaping library. Done so far: tags, scripts,
-  directions, features, languages, buffer plumbing, Coverage/ClassDef, and the
-  GSUB/GPOS layout headers. Not done: the lookup implementations and the
-  shapers, so configuring with `PORTED` stops with an explicit error instead of
-  building a library that cannot shape text.
+  directions, features, languages, the Unicode property layer, the Buffer, the
+  GSUB/GPOS layout headers and Coverage/ClassDef. Not done: the lookup
+  implementations and the shapers, so configuring with `PORTED` stops with an
+  explicit error instead of building a library that cannot shape text.
 
-Status: **linked**. See `PORTING_PLAN.md` for the plan to port it.
+**Two CMake targets** because both backends define the same `harfrust::`
+symbols (that is the point of a drop-in backend) and cannot share a library:
+
+* `harfrust` — the one a consumer links; currently the HarfBuzz shim
+  (`src/lib.cpp`).
+* `harfrust-ported` — the in-tree port (`src/*.cpp` mirroring the Rust tree),
+  always built, with no HarfBuzz dependency. The port's own tests link it
+  directly so they keep running while the consumer target is still the shim.
+
+**Status: linked.** The ported side is filled in stage by stage; see
+`PORTING_PLAN.md` and `PORTING_STATUS.md`.
+
+## `unicode` (inside `harfrust`)
+
+Source: `harfrust-0.16.1/src/unicode/{mod.rs,ucd_table.rs,emoji_table.rs}`.
+
+The Unicode property layer the shaper needs for normalisation, script
+resolution and Arabic/Indic joining. Upstream has two providers behind the `icu`
+feature; the crates build without it, so the port follows the inline `packtab`
+tables.
+
+The tables themselves are **generated**, never hand-written:
+`tools/gen-harfrust-unicode-tables.py` transcribes `ucd_table.rs` and
+`emoji_table.rs` into `harfrust/src/unicode/{ucd_table,emoji_table}.hpp` — the
+same array contents and the same nested index expressions, with the Rust `if
+cond { a } else { b }` lookup bodies turned into conditional expressions.
+
+Status: **ported (harness)**. Verified two ways:
+
+* `harfrust_unicode_dump` (C++) vs `test/rust/unicode_props_dump` on all
+  1 114 112 code points, comparing combining class, script, decomposition and
+  composition: **0 differences**.
+* `harfrust_unicode_hb_test` compares the properties harfrust keeps
+  crate-private (general category, mirroring) against HarfBuzz over the whole
+  range, and the predicates on hand-picked code points: **0 mismatches**.
 
 ## `unicode-bidi`
 
