@@ -1,0 +1,72 @@
+// Port of harfrust-0.16.1/src/aat/mod.rs, the constructor: parse each table and
+// apply the filters upstream applies (the `morx` blocklist and the shared
+// subtable-count limit).
+
+#include "aat/mod.hpp"
+
+#include <algorithm>
+
+namespace harfrust::aat {
+
+namespace {
+
+/// Port of the chain subtable counts for a `morx`/`mort`, which the limit test
+/// consumes.
+std::vector<uint32_t> chain_subtable_counts(const std::vector<read_fonts::tables::morx::Chain>& chains) {
+    std::vector<uint32_t> out;
+    out.reserve(chains.size());
+    for (const auto& chain : chains) out.push_back(uint32_t(chain.subtables.size()));
+    return out;
+}
+
+} // namespace
+
+AatCache::AatCache(const read_fonts::FontData& morx_data,
+                   const read_fonts::FontData& mort_data,
+                   const read_fonts::FontData& kern_data,
+                   const read_fonts::FontData& kerx_data,
+                   const read_fonts::FontData& trak_data,
+                   const read_fonts::FontData& ankr_data,
+                   const read_fonts::FontData& feat_data,
+                   const read_fonts::FontData& ltag_data, uint32_t num_glyphs,
+                   uint32_t gsub_len, uint32_t gdef_len) {
+    tables_.num_glyphs = num_glyphs;
+
+    // `morx` is dropped when it is the known-broken one or declares too many
+    // subtables.
+    if (auto morx = read_fonts::tables::morx::Morx::read(morx_data); morx.has_value()) {
+        const uint32_t morx_len = uint32_t(morx_data.len());
+        const auto chains = morx->chains();
+        if (!is_morx_blocklisted(morx_len, gsub_len, gdef_len) &&
+            is_within_subtable_limit(chain_subtable_counts(chains))) {
+            tables_.morx = morx;
+        }
+    }
+
+    if (auto mort = read_fonts::tables::mort::Mort::read(mort_data); mort.has_value()) {
+        if (is_within_subtable_limit(chain_subtable_counts(mort->chains()))) {
+            tables_.mort = mort;
+        }
+    }
+
+    if (auto kern = read_fonts::tables::kern::Kern::read(kern_data); kern.has_value()) {
+        uint32_t n_tables = 0;
+        if (kern->encoding() == read_fonts::tables::kern::Encoding::Aat) {
+            n_tables = kern_data.read_u32(4).value_or(0);
+        } else {
+            n_tables = kern_data.read_u16(2).value_or(0);
+        }
+        if (is_within_subtable_limit({n_tables})) tables_.kern = kern;
+    }
+
+    if (auto kerx = read_fonts::tables::kerx::Kerx::read(kerx_data); kerx.has_value()) {
+        if (is_within_subtable_limit({kerx->n_tables()})) tables_.kerx = kerx;
+    }
+
+    tables_.ankr = read_fonts::tables::ankr::Ankr::read(ankr_data);
+    tables_.trak = read_fonts::tables::trak::Trak::read(trak_data);
+    tables_.feat = read_fonts::tables::feat::Feat::read(feat_data);
+    tables_.ltag = read_fonts::tables::ltag::Ltag::read(ltag_data);
+}
+
+} // namespace harfrust::aat
