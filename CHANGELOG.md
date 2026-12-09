@@ -8,9 +8,15 @@ The porting process itself (Rust baselines, per-module status, comparison with t
 reference renderer) is tracked in the private porting workspace; this file only
 records what a consumer of the library sees.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-09
 
-The public C API and the library targets are unchanged.
+The public C API and the library targets are unchanged, so this is a drop-in
+replacement for v0.4.0.
+
+This release tracks upstream **resvg v0.51.0** (`b923c756`); `0.5.0` is this
+project's own version. It completes the ported text-shaping backend: the whole
+AAT engine is now implemented, so the `PORTED` build no longer differs from the
+reference on Apple fonts.
 
 ### Added
 
