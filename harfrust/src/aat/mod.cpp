@@ -14,9 +14,16 @@ namespace harfrust::aat {
 
 namespace {
 
-/// Port of the chain subtable counts for a `morx`/`mort`, which the limit test
-/// consumes.
+/// Port of the chain subtable counts for a `morx`, which the limit test consumes.
 std::vector<uint32_t> chain_subtable_counts(const std::vector<read_fonts::tables::morx::Chain>& chains) {
+    std::vector<uint32_t> out;
+    out.reserve(chains.size());
+    for (const auto& chain : chains) out.push_back(uint32_t(chain.subtables.size()));
+    return out;
+}
+
+/// The same for `mort`, whose chain type is its own.
+std::vector<uint32_t> chain_subtable_counts(const std::vector<read_fonts::tables::mort::Chain>& chains) {
     std::vector<uint32_t> out;
     out.reserve(chains.size());
     for (const auto& chain : chains) out.push_back(uint32_t(chain.subtables.size()));
@@ -87,6 +94,10 @@ const MorphTableCache* AatData::morx_cache() const {
     return cache_ != nullptr ? cache_->morx_cache() : nullptr;
 }
 
+const MorphTableCache* AatData::mort_cache() const {
+    return cache_ != nullptr ? cache_->mort_cache() : nullptr;
+}
+
 AatData AatCache::data() const {
     AatData out(&tables_);
     out.set_cache(this);
@@ -115,6 +126,14 @@ const MorphTableCache* AatCache::morx_cache() const {
     morx_cache_ = std::make_unique<MorphTableCache>(
         MorphTableCache::new_morx(*tables_.morx, tables_.num_glyphs));
     return morx_cache_.get();
+}
+
+const MorphTableCache* AatCache::mort_cache() const {
+    if (mort_cache_ != nullptr) return mort_cache_.get();
+    if (!tables_.mort.has_value()) return nullptr;
+    mort_cache_ = std::make_unique<MorphTableCache>(
+        MorphTableCache::new_mort(*tables_.mort, tables_.num_glyphs));
+    return mort_cache_.get();
 }
 
 } // namespace harfrust::aat

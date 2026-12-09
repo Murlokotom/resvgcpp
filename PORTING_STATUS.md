@@ -45,8 +45,9 @@ mis-dispatch.
 
 Remaining AAT gaps, recorded rather than hidden:
 
-- **`mort`** (the pre-`morx` engine) is not ported. A `mort`-only font falls
-  through to GSUB.
+- **`mort`** is ported (`harfrust_mort_test`), on the legacy state table, so a
+  `mort`-only font substitutes like the reference. Remaining: none of the AAT
+  subtable kinds, only the shaper-clone gap below.
 - **`DUMBER_SHAPER`** is not ported, so a scripted shaper's extra feature
   requests still reach the AAT map.
 - **No corpus font carries a single AAT table** (checked all 17), so the engine

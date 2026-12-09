@@ -15,6 +15,7 @@
 #include "aat/map.hpp"
 #include "cache.hpp"
 #include "set_digest.hpp"
+#include "tables/mort.hpp"
 #include "tables/morx.hpp"
 #include "aat/kerx.hpp"
 #include "u32_set.hpp"
@@ -37,8 +38,13 @@ struct MorphSubtableCache {
     /// Port of `second_set`: present only for the machines that can be gated.
     std::optional<U32Set> second_set;
     ClassCache class_cache;
-    /// The parsed subtable, or `nullopt` if it is unreadable.
-    std::optional<read_fonts::tables::morx::SubtableKind> kind;
+    /// Port of `MorphSubtableKind`: whichever table supplied this subtable.
+    ///
+    /// Upstream is an enum with a `Morx` and a `Mort` variant; the port keeps the
+    /// two parsed kinds and a flag, because the apply pass only needs to know
+    /// which one to read.
+    std::optional<read_fonts::tables::morx::SubtableKind> morx_kind;
+    std::optional<read_fonts::tables::mort::SubtableKind> mort_kind;
 };
 
 /// Port of `MorphTableCache`.
@@ -51,6 +57,9 @@ struct MorphTableCache {
 
     /// Port of `MorphTableCache::new_morx`.
     static MorphTableCache new_morx(const read_fonts::tables::morx::Morx& morx,
+                                    uint32_t num_glyphs);
+    /// Port of `MorphTableCache::new_mort`.
+    static MorphTableCache new_mort(const read_fonts::tables::mort::Mort& mort,
                                     uint32_t num_glyphs);
 };
 

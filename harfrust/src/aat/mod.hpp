@@ -106,6 +106,8 @@ public:
     [[nodiscard]] const KerxTableCache* kerx_cache() const;
     /// Port of `AatData::morx_cache`: the flattened `morx` chains.
     [[nodiscard]] const MorphTableCache* morx_cache() const;
+    /// Port of `AatData::mort_cache`: the flattened `mort` chains.
+    [[nodiscard]] const MorphTableCache* mort_cache() const;
     /// The parsed `kerx` table, or `nullptr`.
     [[nodiscard]] const read_fonts::tables::kerx::Kerx* kerx_table() const {
         return tables_->kerx.has_value() ? &*tables_->kerx : nullptr;
@@ -156,6 +158,8 @@ public:
     [[nodiscard]] const KerxTableCache* kerx_cache() const;
     /// Port of the `morx` `OnceCell`.
     [[nodiscard]] const MorphTableCache* morx_cache() const;
+    /// Port of the `mort` `OnceCell`.
+    [[nodiscard]] const MorphTableCache* mort_cache() const;
     /// The destructor has to be out of line for the same reason.
     ~AatCache();
 
@@ -169,6 +173,7 @@ private:
     mutable std::unique_ptr<KernTableCache> kern_cache_;
     mutable std::unique_ptr<KerxTableCache> kerx_cache_;
     mutable std::unique_ptr<MorphTableCache> morx_cache_;
+    mutable std::unique_ptr<MorphTableCache> mort_cache_;
 };
 
 } // namespace harfrust::aat

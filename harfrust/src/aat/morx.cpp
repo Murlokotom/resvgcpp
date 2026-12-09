@@ -31,10 +31,12 @@
 
 #include <algorithm>
 #include <array>
+#include <type_traits>
 #include <optional>
 #include <vector>
 
 #include "aat/common.hpp"
+#include "tables/aat.hpp"
 #include "aat/layout.hpp"
 #include "buffer.hpp"
 #include "ot/layout.hpp"
@@ -50,15 +52,176 @@ using read_fonts::tables::morx::ContextualSubtable;
 using read_fonts::tables::morx::InsertionEntryData;
 using read_fonts::tables::morx::InsertionSubtable;
 using read_fonts::tables::morx::LigatureSubtable;
+
 using read_fonts::tables::morx::SubtableKind;
 using read_fonts::tables::aat::ExtendedStateTable;
 using read_fonts::tables::aat::StateEntry;
+
+/// Port of the `ContextualActions` trait: how an entry's payload names a
+/// substitution, for one table.
+///
+/// `morx` payloads are lookup indices (`0xFFFF` = none); `mort` payloads are
+/// signed word offsets (`0` = none).
+template <typename Kind>
+struct MorphActions;
+
+template <>
+struct MorphActions<read_fonts::tables::morx::SubtableKind> {
+    using Contextual = ContextualSubtable;
+    using Ligature = LigatureSubtable;
+    using Insertion = InsertionSubtable;
+
+    static bool mark_action(uint16_t mark, uint16_t /*current*/) { return mark != 0xFFFF; }
+    static bool current_action(uint16_t /*mark*/, uint16_t current) { return current != 0xFFFF; }
+
+    static std::optional<uint16_t> mark_replacement(const Contextual& table, uint16_t mark,
+                                                    uint16_t glyph) {
+        const auto lookup = table.lookup(mark);
+        return lookup.has_value() ? lookup->value_u16(glyph) : std::nullopt;
+    }
+    static std::optional<uint16_t> current_replacement(const Contextual& table, uint16_t current,
+                                                       uint16_t glyph) {
+        const auto lookup = table.lookup(current);
+        return lookup.has_value() ? lookup->value_u16(glyph) : std::nullopt;
+    }
+
+    // Ligature: three arrays read to the end of the body.
+    static std::optional<uint32_t> action(const Ligature& table, size_t index) {
+        if (index >= table.ligature_actions.size()) return std::nullopt;
+        return table.ligature_actions[index];
+    }
+    static size_t next_action(size_t index) { return index + 1; }
+    static std::optional<uint16_t> component(const Ligature& table, uint32_t glyph, int32_t offset) {
+        const int64_t index = int64_t(glyph) + int64_t(offset);
+        if (index < 0 || size_t(index) >= table.components.size()) return std::nullopt;
+        return table.components[size_t(index)];
+    }
+    static std::optional<uint16_t> ligature(const Ligature& table, uint32_t index) {
+        if (index >= table.ligatures.size()) return std::nullopt;
+        return table.ligatures[index];
+    }
+
+    static std::optional<uint32_t> action_start(const StateEntry& entry) {
+        if ((entry.flags & 0x2000) == 0) return std::nullopt;
+        return size_t(entry.payload_mark);
+    }
+};
+
+template <>
+struct MorphActions<read_fonts::tables::mort::SubtableKind> {
+    using Contextual = read_fonts::tables::mort::ContextualSubtable;
+    using Ligature = read_fonts::tables::mort::LigatureSubtable;
+    using Insertion = read_fonts::tables::mort::InsertionSubtable;
+
+    // `mort` payloads are signed offsets; `0` means "none".
+    static bool mark_action(uint16_t mark, uint16_t /*current*/) { return int16_t(mark) != 0; }
+    static bool current_action(uint16_t /*mark*/, uint16_t current) { return int16_t(current) != 0; }
+
+    static std::optional<uint16_t> mark_replacement(const Contextual& table, uint16_t mark,
+                                                    uint16_t glyph) {
+        // Port of `mort::ContextualSubtable::mark_replacement`: a zero glyph id
+        // means "no substitution", as upstream's `.filter(|g| *g != NOTDEF)`.
+        const auto value = table.substitution(int16_t(mark), glyph);
+        if (!value.has_value() || *value == 0) return std::nullopt;
+        return value;
+    }
+    static std::optional<uint16_t> current_replacement(const Contextual& table, uint16_t current,
+                                                       uint16_t glyph) {
+        const auto value = table.substitution(int16_t(current), glyph);
+        if (!value.has_value() || *value == 0) return std::nullopt;
+        return value;
+    }
+
+    // Ligature: absolute offsets, and `next_action` advances by one *word*.
+    static std::optional<uint32_t> action(const Ligature& table, size_t index) {
+        return table.ligature_action(index);
+    }
+    static size_t next_action(size_t index) { return index + 4; }
+    static std::optional<uint16_t> component(const Ligature& table, uint32_t glyph, int32_t offset) {
+        const int64_t word = int64_t(glyph) + int64_t(offset);
+        if (word < -int64_t(INT32_MAX) || word > int64_t(INT32_MAX)) return std::nullopt;
+        return table.component(int32_t(word));
+    }
+    static std::optional<uint16_t> ligature(const Ligature& table, uint32_t index) {
+        return table.ligature(index);
+    }
+
+    static std::optional<uint32_t> action_start(const StateEntry& entry) {
+        // Port of `mort`: the low 14 bits are the action's byte offset.
+        const uint16_t offset = entry.flags & 0x3FFF;
+        if (offset == 0) return std::nullopt;
+        return size_t(offset);
+    }
+};
 
 /// Port of `LIGATURE_MAX_MATCHES`: the match stack is a fixed 64-entry ring.
 constexpr size_t LIGATURE_MAX_MATCHES = 64;
 
 /// Port of `get_morph_class`.
-uint16_t morph_class(const ExtendedStateTable& machine, uint32_t glyph_id, ClassCache& cache) {
+/// Port of `MorphStateTable`: the two state-table shapes behind one interface.
+///
+/// `morx` reads the extended table and `mort` the legacy one. The only difference
+/// that matters to the engine is the class argument's width: the legacy `entry`
+/// takes a `u8` (and clamps wider values to `OUT_OF_BOUNDS`), which is exactly
+/// what upstream's `impl MorphStateTable for StateTable` does.
+template <typename Machine>
+class MorphMachine {
+public:
+    explicit MorphMachine(const Machine& machine) : machine_(machine) {}
+
+    [[nodiscard]] size_t n_classes() const { return machine_.n_classes(); }
+
+    [[nodiscard]] std::optional<uint16_t> class_of(uint32_t glyph) const {
+        return machine_.class_of(glyph);
+    }
+
+    [[nodiscard]] std::optional<StateEntry> entry(int32_t state, uint16_t klass) const {
+        if constexpr (std::is_same_v<Machine, read_fonts::tables::aat::StateTable>) {
+            // Port of `u8::try_from(class).unwrap_or(OUT_OF_BOUNDS)`.
+            const uint8_t legacy = klass > 0xFF ? uint8_t(1) : uint8_t(klass);
+            return machine_.entry(state, legacy);
+        } else {
+            return machine_.entry(state, klass);
+        }
+    }
+
+    /// Port of `CollectGlyphs` for the adjusted table: the glyphs in `filter`'s
+    /// classes. `morx` walks a `Lookup`, `mort` its byte class array.
+    void collect_glyphs(U32Set& glyphs, const std::function<bool(uint32_t)>& filter) const {
+        if constexpr (std::is_same_v<Machine, read_fonts::tables::aat::StateTable>) {
+            const uint32_t first = machine_.class_first_glyph();
+            const uint32_t count = machine_.class_count();
+            for (uint32_t i = 0; i < count; ++i) {
+                const auto klass = machine_.class_at(i);
+                if (!klass.has_value()) break;
+                if (filter(uint32_t(*klass))) glyphs.insert(first + i);
+            }
+        } else {
+            U32SetCollector sink(glyphs);
+            machine_.class_table().collect_glyphs(sink, filter);
+        }
+    }
+
+    /// Port of `MorphStateTable::build_safe_to_break`.
+    [[nodiscard]] SafeToBreakSubtable build_safe_to_break(SafeToBreakAccel& accel,
+                                                          const read_fonts::FontData& data,
+                                                          EntryPredicate is_actionable,
+                                                          EntryPredicate can_advance) const {
+        if constexpr (std::is_same_v<Machine, read_fonts::tables::aat::StateTable>) {
+            return build_legacy_safe_to_break(accel, machine_, is_actionable, can_advance);
+        } else {
+            return build_extended_safe_to_break(accel, machine_, data, is_actionable,
+                                                can_advance);
+        }
+    }
+
+private:
+    const Machine& machine_;
+};
+
+template <typename Machine>
+uint16_t morph_class(const MorphMachine<Machine>& machine, uint32_t glyph_id,
+                     ClassCache& cache) {
     if (const auto klass = cache.get(glyph_id); klass.has_value()) return uint16_t(*klass);
     const auto found = machine.class_of(glyph_id);
     const uint16_t klass = found.value_or(1);  // class::OUT_OF_BOUNDS
@@ -176,44 +339,30 @@ struct RearrangementCtx {
 // Contextual
 // ---------------------------------------------------------------------------
 
-/// Port of `ContextualCtx<morx::ContextualSubtable>`.
+/// Port of `ContextualCtx<T>`: the mark/current substitution machine.
+template <typename Kind>
 struct ContextualCtx {
+    using Actions = MorphActions<Kind>;
+    using Table = typename Actions::Contextual;
+
     static constexpr uint16_t SET_MARK = 0x8000;
     static constexpr uint16_t DONT_ADVANCE = 0x4000;
 
     bool mark_set = false;
     size_t mark = 0;
-    const ContextualSubtable* table = nullptr;
-
-    static bool mark_action(const ContextualEntryData& payload) {
-        return payload.mark_index != 0xFFFF;
-    }
-    static bool current_action(const ContextualEntryData& payload) {
-        return payload.current_index != 0xFFFF;
-    }
-
-    std::optional<uint16_t> mark_replacement(const ContextualEntryData& payload,
-                                             uint16_t glyph) const {
-        const auto lookup = table->lookup(payload.mark_index);
-        if (!lookup.has_value()) return std::nullopt;
-        return lookup->value_u16(glyph);
-    }
-    std::optional<uint16_t> current_replacement(const ContextualEntryData& payload,
-                                                uint16_t glyph) const {
-        const auto lookup = table->lookup(payload.current_index);
-        if (!lookup.has_value()) return std::nullopt;
-        return lookup->value_u16(glyph);
-    }
+    const Table* table = nullptr;
 
     /// Port of `perform_action`.
     void perform_action(const StateEntry& entry, AatApplyContext& ac) {
-        const ContextualEntryData payload{entry.payload_mark, entry.payload_current};
+        const uint16_t mark_index = entry.payload_mark;
+        const uint16_t current_index = entry.payload_current;
 
         std::optional<uint16_t> replacement;
-        if (mark_action(payload)) {
+        if (Actions::mark_action(mark_index, current_index)) {
             const auto infos = ac.buffer->glyph_infos();
             if (mark < infos.size() && infos[mark].glyph_id <= 0xFFFF) {
-                replacement = mark_replacement(payload, uint16_t(infos[mark].glyph_id));
+                replacement =
+                    Actions::mark_replacement(*table, mark_index, uint16_t(infos[mark].glyph_id));
             }
         }
         if (replacement.has_value()) {
@@ -229,10 +378,11 @@ struct ContextualCtx {
 
         replacement.reset();
         const size_t idx = ac.buffer->len() > 0 ? std::min(ac.buffer->idx(), ac.buffer->len() - 1) : 0;
-        if (current_action(payload)) {
+        if (Actions::current_action(mark_index, current_index)) {
             const auto infos = ac.buffer->glyph_infos();
             if (idx < infos.size() && infos[idx].glyph_id <= 0xFFFF) {
-                replacement = current_replacement(payload, uint16_t(infos[idx].glyph_id));
+                replacement = Actions::current_replacement(*table, current_index,
+                                                           uint16_t(infos[idx].glyph_id));
             }
         }
         if (replacement.has_value()) ac.replace_glyph_inplace(idx, *replacement);
@@ -244,8 +394,8 @@ struct ContextualCtx {
         return (entry.flags & SET_MARK) != 0;
     }
     static bool is_actionable(const StateEntry& entry) {
-        const ContextualEntryData payload{entry.payload_mark, entry.payload_current};
-        return mark_action(payload) || current_action(payload);
+        return Actions::mark_action(entry.payload_mark, entry.payload_current) ||
+               Actions::current_action(entry.payload_mark, entry.payload_current);
     }
 
     /// Port of `transition`.
@@ -265,8 +415,12 @@ struct ContextualCtx {
 // Ligature
 // ---------------------------------------------------------------------------
 
-/// Port of `LigatureCtx<morx::LigatureSubtable>`.
+/// Port of `LigatureCtx<T>`.
+template <typename Kind>
 struct LigatureCtx {
+    using Actions = MorphActions<Kind>;
+    using Table = typename Actions::Ligature;
+
     static constexpr uint16_t SET_COMPONENT = 0x8000;
     static constexpr uint16_t DONT_ADVANCE = 0x4000;
 
@@ -274,15 +428,9 @@ struct LigatureCtx {
     static constexpr uint32_t ACTION_STORE = 0x40000000u;
     static constexpr uint32_t ACTION_OFFSET = 0x3FFFFFFFu;
 
-    const LigatureSubtable* table = nullptr;
+    const Table* table = nullptr;
     size_t match_length = 0;
     std::array<size_t, LIGATURE_MAX_MATCHES> match_positions{};
-
-    static bool action_start(const StateEntry& entry, size_t& out) {
-        if ((entry.flags & 0x2000) == 0) return false;
-        out = entry.payload_mark;
-        return true;
-    }
 
     static bool in_place() { return false; }
     static bool can_advance(const StateEntry& entry) { return (entry.flags & DONT_ADVANCE) == 0; }
@@ -290,8 +438,7 @@ struct LigatureCtx {
         return (entry.flags & SET_COMPONENT) != 0;
     }
     static bool is_actionable(const StateEntry& entry) {
-        size_t ignored = 0;
-        return action_start(entry, ignored);
+        return Actions::action_start(entry).has_value();
     }
 
     /// Port of `perform_action`.
@@ -303,10 +450,6 @@ struct LigatureCtx {
         if (buffer.idx() >= buffer.len()) return;  // "TODO: Work on previous instead?"
 
         size_t cursor = match_length;
-
-        // The component indices are summed to select the ligature. Each action
-        // word supplies an offset into the component array; a `STORE` or `LAST`
-        // bit means "this is the ligature to emit".
         uint32_t ligature_idx = 0;
         while (true) {
             if (cursor == 0) {
@@ -317,8 +460,9 @@ struct LigatureCtx {
             cursor -= 1;
             if (!buffer.move_to(match_positions[cursor % LIGATURE_MAX_MATCHES])) return;
 
-            if (action_index >= table->ligature_actions.size()) break;
-            const uint32_t action = table->ligature_actions[action_index];
+            const auto action_opt = Actions::action(*table, action_index);
+            if (!action_opt.has_value()) break;
+            const uint32_t action = *action_opt;
 
             uint32_t uoffset = action & ACTION_OFFSET;
             if ((uoffset & 0x20000000u) != 0) uoffset |= 0xC0000000u;  // sign-extend
@@ -326,15 +470,16 @@ struct LigatureCtx {
 
             const auto* cur = buffer.cur(0);
             if (cur == nullptr) break;
-            const int64_t component_ix = int64_t(cur->glyph_id) + offset;
-            if (component_ix < 0 || size_t(component_ix) >= table->components.size()) break;
-            const uint32_t next = ligature_idx + uint32_t(table->components[size_t(component_ix)]);
+            const auto component = Actions::component(*table, cur->glyph_id, int32_t(offset));
+            if (!component.has_value()) break;
+            const uint32_t next = ligature_idx + uint32_t(*component);
             if (next < ligature_idx) break;
             ligature_idx = next;
 
             if ((action & (ACTION_STORE | ACTION_LAST)) != 0) {
-                if (ligature_idx >= table->ligatures.size()) break;
-                ac.replace_glyph(table->ligatures[ligature_idx]);
+                const auto lig = Actions::ligature(*table, ligature_idx);
+                if (!lig.has_value()) break;
+                ac.replace_glyph(*lig);
                 const size_t lig_end =
                     match_positions[(match_length - 1) % LIGATURE_MAX_MATCHES] + 1;
                 // Delete the rest of the matched components, back to front.
@@ -350,7 +495,7 @@ struct LigatureCtx {
                                           buffer.out_len());
             }
 
-            action_index += 1;
+            action_index = Actions::next_action(action_index);
             if ((action & ACTION_LAST) != 0) break;
         }
 
@@ -369,8 +514,9 @@ struct LigatureCtx {
             match_positions[match_length % LIGATURE_MAX_MATCHES] = ac.buffer->out_len();
             match_length += 1;
         }
-        size_t action_index = 0;
-        if (action_start(entry, action_index)) perform_action(action_index, ac);
+        if (const auto action_index = Actions::action_start(entry); action_index.has_value()) {
+            perform_action(*action_index, ac);
+        }
     }
 };
 
@@ -379,6 +525,9 @@ struct LigatureCtx {
 // ---------------------------------------------------------------------------
 
 /// Port of `InsertionCtx`.
+///
+/// The entry shape is the same for both tables (`InsertionEntryData`), and the
+/// payload words sit in the same place, so this one is not templated on the kind.
 struct InsertionCtx {
     static constexpr uint16_t SET_MARK = 0x8000;
     static constexpr uint16_t DONT_ADVANCE = 0x4000;
@@ -387,22 +536,25 @@ struct InsertionCtx {
     static constexpr uint16_t CURRENT_INSERT_COUNT = 0x03E0;
     static constexpr uint16_t MARKED_INSERT_COUNT = 0x001F;
 
-    const InsertionSubtable* table = nullptr;
+    /// The glyph array, whichever table supplied it.
+    const std::vector<uint16_t>* glyphs = nullptr;
     uint32_t mark = 0;
 
     /// Port of `perform_action`.
     void perform_action(const StateEntry& entry, AatApplyContext& ac) {
         Buffer& buffer = *ac.buffer;
         const uint16_t flags = entry.flags;
-        const InsertionEntryData payload{entry.payload_mark, entry.payload_current};
+        // Both tables store `(current, marked)` in the two payload words.
+        const uint16_t current_index = entry.payload_mark;
+        const uint16_t marked_index = entry.payload_current;
         const size_t mark_loc = buffer.out_len();
 
-        if (payload.marked_insert_index != 0xFFFF) {
+        if (marked_index != 0xFFFF) {
             const size_t count = flags & MARKED_INSERT_COUNT;
             buffer.set_max_ops(buffer.max_ops() - int32_t(count));
             if (buffer.max_ops() <= 0) return;
 
-            const size_t start = payload.marked_insert_index;
+            const size_t start = marked_index;
             const bool before = (flags & MARKED_INSERT_BEFORE) != 0;
 
             const size_t end = buffer.out_len();
@@ -413,8 +565,8 @@ struct InsertionCtx {
             // TODO: the KashidaLike setting is ignored, as upstream does.
             for (size_t i = 0; i < count; ++i) {
                 const size_t ix = start + i;
-                if (ix >= table->glyphs.size()) return;
-                ac.output_glyph(table->glyphs[ix]);
+                if (ix >= glyphs->size()) return;
+                ac.output_glyph((*glyphs)[ix]);
             }
 
             if (buffer.idx() < buffer.len() && !before) buffer.skip_glyph();
@@ -426,12 +578,12 @@ struct InsertionCtx {
 
         if ((flags & SET_MARK) != 0) mark = uint32_t(mark_loc);
 
-        if (payload.current_insert_index != 0xFFFF) {
+        if (current_index != 0xFFFF) {
             const size_t count = (flags & CURRENT_INSERT_COUNT) >> 5;
             buffer.set_max_ops(buffer.max_ops() - int32_t(count));
             if (buffer.max_ops() < 0) return;
 
-            const size_t start = payload.current_insert_index;
+            const size_t start = current_index;
             const bool before = (flags & CURRENT_INSERT_BEFORE) != 0;
             const size_t end = buffer.out_len();
 
@@ -439,8 +591,8 @@ struct InsertionCtx {
 
             for (size_t i = 0; i < count; ++i) {
                 const size_t ix = start + i;
-                if (ix >= table->glyphs.size()) return;
-                ac.output_glyph(table->glyphs[ix]);
+                if (ix >= glyphs->size()) return;
+                ac.output_glyph((*glyphs)[ix]);
             }
 
             if (buffer.idx() < buffer.len() && !before) buffer.skip_glyph();
@@ -457,15 +609,15 @@ struct InsertionCtx {
         return (entry.flags & SET_MARK) != 0;
     }
     static bool is_actionable(const StateEntry& entry) {
-        const InsertionEntryData payload{entry.payload_mark, entry.payload_current};
+        const uint16_t current_index = entry.payload_mark;
+        const uint16_t marked_index = entry.payload_current;
         return (entry.flags & (CURRENT_INSERT_COUNT | MARKED_INSERT_COUNT)) != 0 &&
-               (payload.current_insert_index != 0xFFFF || payload.marked_insert_index != 0xFFFF);
+               (current_index != 0xFFFF || marked_index != 0xFFFF);
     }
 
     /// Port of `transition`.
     void transition(const StateEntry& entry, AatApplyContext& ac) {
-        const InsertionEntryData payload{entry.payload_mark, entry.payload_current};
-        if (payload.marked_insert_index != 0xFFFF || payload.current_insert_index != 0xFFFF) {
+        if (entry.payload_current != 0xFFFF || entry.payload_mark != 0xFFFF) {
             perform_action(entry, ac);
             return;
         }
@@ -491,8 +643,8 @@ concept DriverContext = requires(Ctx& ctx, const StateEntry& entry, AatApplyCont
 ///
 /// The per-kind differences are entirely in `Ctx`: whether output is in place,
 /// which flags count as actions, and what a transition does.
-template <typename Ctx>
-void drive(const ExtendedStateTable& machine, Ctx& ctx, AatApplyContext& ac) {
+template <typename Ctx, typename Machine>
+void drive(const MorphMachine<Machine>& machine, Ctx& ctx, AatApplyContext& ac) {
     Buffer& buffer = *ac.buffer;
     if (!Ctx::in_place()) buffer.clear_output();
 
@@ -532,7 +684,9 @@ void drive(const ExtendedStateTable& machine, Ctx& ctx, AatApplyContext& ac) {
         }
 
         const auto entry_opt = machine.entry(state, klass);
-        if (!entry_opt.has_value()) break;
+        if (!entry_opt.has_value()) {
+            break;
+        }
         const StateEntry entry = *entry_opt;
         const int32_t next_state = entry.new_state;
 
@@ -634,20 +788,25 @@ namespace {
 
 /// Port of `accelerate_state_machine`: the per-subtable preprocessing shared by
 /// every machine kind.
-template <typename Ctx>
-std::optional<U32Set> accelerate_state_machine(const ExtendedStateTable& machine,
+template <typename Ctx, typename Machine>
+std::optional<U32Set> accelerate_state_machine(const MorphMachine<Machine>& machine,
                                               const read_fonts::FontData& data,
                                               uint32_t /*num_glyphs*/,
                                               SafeToBreakAccel& accel,
                                               uint64_t& start_end_safe_to_break,
                                               SafeToBreakSubtable& slice, U32Set& glyph_set) {
     start_end_safe_to_break = collect_start_end_safe_to_break(machine);
-    slice = build_extended_safe_to_break(accel, machine, data, &Ctx::is_actionable,
-                                         &Ctx::can_advance);
+    slice = machine.build_safe_to_break(accel, data, &Ctx::is_actionable, &Ctx::can_advance);
 
     // `collect_initial_glyphs`: classes whose start-state transition acts.
+    //
+    // `morx` bounds the count by what the state array can hold; `mort`'s classes
+    // are bytes, and its `n_classes` is already the subtable's own limit.
     U32Set classes;
-    const size_t reachable = extended_class_count(machine.n_classes(), data);
+    const size_t reachable =
+        std::is_same_v<Machine, read_fonts::tables::aat::StateTable>
+            ? machine.n_classes()
+            : extended_class_count(machine.n_classes(), data);
     for (size_t i = 0; i < reachable; ++i) {
         const auto entry = machine.entry(START_OF_TEXT, uint16_t(i));
         if (!entry.has_value()) continue;
@@ -659,10 +818,7 @@ std::optional<U32Set> accelerate_state_machine(const ExtendedStateTable& machine
     }
     const auto filter = [&classes](uint32_t klass) { return classes.contains(klass); };
     if (filter(uint32_t(layout::class_::DELETED_CLASS))) glyph_set.insert(layout::DELETED_GLYPH);
-    {
-        U32SetCollector sink(glyph_set);
-        machine.class_table().collect_glyphs(sink, filter);
-    }
+    machine.collect_glyphs(glyph_set, filter);
 
     // And the completer set, when the machine can be gated at all.
     if (machine.n_classes() < 4 || machine.n_classes() > 512) return std::nullopt;
@@ -692,10 +848,7 @@ std::optional<U32Set> accelerate_state_machine(const ExtendedStateTable& machine
         return second_classes.contains(klass);
     };
     if (second_filter(uint32_t(layout::class_::DELETED_CLASS))) glyphs.insert(layout::DELETED_GLYPH);
-    {
-        U32SetCollector sink(glyphs);
-        machine.class_table().collect_glyphs(sink, second_filter);
-    }
+    machine.collect_glyphs(glyphs, second_filter);
     return glyphs;
 }
 
@@ -716,16 +869,19 @@ MorphTableCache MorphTableCache::new_morx(const read_fonts::tables::morx::Morx& 
                 const SubtableKind& kind = *subtable.kind;
                 if (kind.rearrangement.has_value()) {
                     sub.second_set = accelerate_state_machine<RearrangementCtx>(
-                        *kind.rearrangement, subtable.body, num_glyphs, cache.safe_to_break,
+                        MorphMachine<read_fonts::tables::aat::ExtendedStateTable>(
+                            *kind.rearrangement), subtable.body, num_glyphs, cache.safe_to_break,
                         sub.start_end_safe_to_break, sub.safe_to_break_slice, sub.glyph_set);
                 } else if (kind.contextual.has_value()) {
-                    sub.second_set = accelerate_state_machine<ContextualCtx>(
-                        kind.contextual->state_table, subtable.body, num_glyphs,
+                    sub.second_set = accelerate_state_machine<ContextualCtx<read_fonts::tables::morx::SubtableKind>>(
+                        MorphMachine<read_fonts::tables::aat::ExtendedStateTable>(
+                            kind.contextual->state_table), subtable.body, num_glyphs,
                         cache.safe_to_break, sub.start_end_safe_to_break,
                         sub.safe_to_break_slice, sub.glyph_set);
                 } else if (kind.ligature.has_value()) {
-                    sub.second_set = accelerate_state_machine<LigatureCtx>(
-                        kind.ligature->state_table, subtable.body, num_glyphs,
+                    sub.second_set = accelerate_state_machine<LigatureCtx<read_fonts::tables::morx::SubtableKind>>(
+                        MorphMachine<read_fonts::tables::aat::ExtendedStateTable>(
+                            kind.ligature->state_table), subtable.body, num_glyphs,
                         cache.safe_to_break, sub.start_end_safe_to_break,
                         sub.safe_to_break_slice, sub.glyph_set);
                 } else if (kind.non_contextual.has_value()) {
@@ -733,11 +889,63 @@ MorphTableCache MorphTableCache::new_morx(const read_fonts::tables::morx::Morx& 
                     kind.non_contextual->collect_glyphs(sink, [](uint32_t) { return true; });
                 } else if (kind.insertion.has_value()) {
                     sub.second_set = accelerate_state_machine<InsertionCtx>(
-                        kind.insertion->state_table, subtable.body, num_glyphs,
+                        MorphMachine<read_fonts::tables::aat::ExtendedStateTable>(
+                            kind.insertion->state_table), subtable.body, num_glyphs,
                         cache.safe_to_break, sub.start_end_safe_to_break,
                         sub.safe_to_break_slice, sub.glyph_set);
                 }
-                sub.kind = kind;
+                sub.morx_kind = kind;
+            }
+            sub.glyph_digest = set_digest(sub.glyph_set);
+            cache.subtables.push_back(std::move(sub));
+        }
+    }
+    return cache;
+}
+
+MorphTableCache MorphTableCache::new_mort(const read_fonts::tables::mort::Mort& mort,
+                                          uint32_t num_glyphs) {
+    MorphTableCache cache;
+    const auto chains = mort.chains();
+    for (size_t chain_index = 0; chain_index < chains.size(); ++chain_index) {
+        for (const auto& subtable : chains[chain_index].subtables) {
+            // `mort`'s coverage is 16-bit; the shared descriptor and the apply
+            // loop read the `morx` bit positions, so shift into them. This is
+            // exactly `MorphSubtableCache::descriptor_mort` upstream.
+            cache.descriptors.push_back(
+                MorphSubtableDescriptor{uint32_t(chain_index), uint32_t(subtable.coverage) << 16,
+                                        subtable.sub_feature_flags});
+
+            MorphSubtableCache sub;
+            if (subtable.kind.has_value()) {
+                const auto& kind = *subtable.kind;
+                if (kind.rearrangement.has_value()) {
+                    sub.second_set = accelerate_state_machine<RearrangementCtx>(
+                        MorphMachine(*kind.rearrangement), subtable.body, num_glyphs,
+                        cache.safe_to_break, sub.start_end_safe_to_break,
+                        sub.safe_to_break_slice, sub.glyph_set);
+                } else if (kind.contextual.has_value()) {
+                    sub.second_set =
+                        accelerate_state_machine<ContextualCtx<read_fonts::tables::mort::SubtableKind>>(
+                            MorphMachine(kind.contextual->state_table), subtable.body,
+                            num_glyphs, cache.safe_to_break, sub.start_end_safe_to_break,
+                            sub.safe_to_break_slice, sub.glyph_set);
+                } else if (kind.ligature.has_value()) {
+                    sub.second_set =
+                        accelerate_state_machine<LigatureCtx<read_fonts::tables::mort::SubtableKind>>(
+                            MorphMachine(kind.ligature->state_table), subtable.body, num_glyphs,
+                            cache.safe_to_break, sub.start_end_safe_to_break,
+                            sub.safe_to_break_slice, sub.glyph_set);
+                } else if (kind.non_contextual.has_value()) {
+                    U32SetCollector sink(sub.glyph_set);
+                    kind.non_contextual->collect_glyphs(sink, [](uint32_t) { return true; });
+                } else if (kind.insertion.has_value()) {
+                    sub.second_set = accelerate_state_machine<InsertionCtx>(
+                        MorphMachine(kind.insertion->state_table), subtable.body, num_glyphs,
+                        cache.safe_to_break, sub.start_end_safe_to_break,
+                        sub.safe_to_break_slice, sub.glyph_set);
+                }
+                sub.mort_kind = kind;
             }
             sub.glyph_digest = set_digest(sub.glyph_set);
             cache.subtables.push_back(std::move(sub));
@@ -787,24 +995,15 @@ void compile_flags(const AatData& aat, const AatMapBuilder& builder, AatMap& m) 
                                      builder.language.has_value() ? &*builder.language : nullptr);
     };
 
-    // `morx` chains, or `mort` chains when there is no `morx`.
-    const auto* morx = aat.morx().has_value() ? &*aat.morx() : nullptr;
-    if (morx == nullptr) {
-        // `mort` is not ported; without it there are no chains to compile.
-        return;
-    }
-    const auto chains = morx->chains();
-    m.chain_flags.resize(chains.size());
-
-    for (size_t chain_index = 0; chain_index < chains.size(); ++chain_index) {
-        const auto& chain = chains[chain_index];
-        auto& chain_flags = m.chain_flags[chain_index];
-
+    // Port of `compile_chain`: one chain's `RangeFlags`, shared by both tables.
+    const auto compile_chain = [&](uint32_t chain_default_flags,
+                                   const std::vector<read_fonts::tables::morx::Feature>& chain_features,
+                                   std::vector<RangeFlags>& chain_flags) {
         // Charge this chain's feature records.
-        budget_spend(m.budget, 1, int64_t(chain.features.size()));
+        budget_spend(m.budget, 1, int64_t(chain_features.size()));
 
-        uint32_t flags = chain.default_flags;
-        for (const auto& feature : chain.features) {
+        uint32_t flags = chain_default_flags;
+        for (const auto& feature : chain_features) {
             if (has_feature(feature.feature_type, feature.feature_settings)) {
                 flags &= feature.disable_flags;
                 flags |= feature.enable_flags;
@@ -832,6 +1031,25 @@ void compile_flags(const AatData& aat, const AatMapBuilder& builder, AatMap& m) 
             chain_flags.push_back(RangeFlags{flags, uint32_t(builder.range_first),
                                              uint32_t(builder.range_last)});
         }
+    };
+
+    // Port of `if let Some(morx) = ... { } else { aat.mort.as_ref()?.chains() }`:
+    // `morx` wins when present, `mort` otherwise.
+    if (aat.morx().has_value()) {
+        const auto chains = aat.morx()->chains();
+        m.chain_flags.resize(chains.size());
+        for (size_t i = 0; i < chains.size(); ++i) {
+            compile_chain(chains[i].default_flags, chains[i].features, m.chain_flags[i]);
+        }
+        return;
+    }
+    if (!aat.mort().has_value()) return;
+
+    const auto chains = aat.mort()->chains();
+    m.chain_flags.resize(chains.size());
+    for (size_t i = 0; i < chains.size(); ++i) {
+        // `mort::Chain::features` is `morx::Feature`, the same record.
+        compile_chain(chains[i].default_flags, chains[i].features, m.chain_flags[i]);
     }
 }
 
@@ -842,8 +1060,9 @@ void compile_flags(const AatData& aat, const AatMapBuilder& builder, AatMap& m) 
 bool apply_morx(const ShapePlan& plan, const LayoutData& layout, Scale scale,
                 const AatMap& map, Buffer& buffer) {
     if (layout.aat == nullptr) return false;
-    const auto* cache = layout.aat->morx_cache();
-    if (cache == nullptr) return false;  // `mort` is not ported
+    const bool has_morx = layout.aat->morx().has_value();
+    const auto* cache = has_morx ? layout.aat->morx_cache() : layout.aat->mort_cache();
+    if (cache == nullptr) return false;
 
     AatApplyContext c(plan, layout, scale, buffer);
     buffer.unsafe_to_concat(0, buffer.len());
@@ -899,25 +1118,45 @@ bool apply_morx(const ShapePlan& plan, const LayoutData& layout, Scale scale,
                                         : (is_backwards != is_backward(buffer.direction()));
         if (reverse != c.buffer_is_reversed) c.reverse_buffer();
 
-        if (subtable_cache.kind.has_value()) {
-            const SubtableKind& kind = *subtable_cache.kind;
+        if (has_morx && subtable_cache.morx_kind.has_value()) {
+            const SubtableKind& kind = *subtable_cache.morx_kind;
             if (kind.rearrangement.has_value()) {
                 RearrangementCtx ctx;
-                drive(*kind.rearrangement, ctx, c);
+                drive(MorphMachine(*kind.rearrangement), ctx, c);
             } else if (kind.contextual.has_value()) {
-                ContextualCtx ctx;
+                ContextualCtx<read_fonts::tables::morx::SubtableKind> ctx;
                 ctx.table = &*kind.contextual;
-                drive(kind.contextual->state_table, ctx, c);
+                drive(MorphMachine(kind.contextual->state_table), ctx, c);
             } else if (kind.ligature.has_value()) {
-                LigatureCtx ctx;
+                LigatureCtx<read_fonts::tables::morx::SubtableKind> ctx;
                 ctx.table = &*kind.ligature;
-                drive(kind.ligature->state_table, ctx, c);
+                drive(MorphMachine(kind.ligature->state_table), ctx, c);
             } else if (kind.non_contextual.has_value()) {
                 apply_noncontextual(*kind.non_contextual, c);
             } else if (kind.insertion.has_value()) {
                 InsertionCtx ctx;
-                ctx.table = &*kind.insertion;
-                drive(kind.insertion->state_table, ctx, c);
+                ctx.glyphs = &kind.insertion->glyphs;
+                drive(MorphMachine(kind.insertion->state_table), ctx, c);
+            }
+        } else if (!has_morx && subtable_cache.mort_kind.has_value()) {
+            const auto& kind = *subtable_cache.mort_kind;
+            if (kind.rearrangement.has_value()) {
+                RearrangementCtx ctx;
+                drive(MorphMachine(*kind.rearrangement), ctx, c);
+            } else if (kind.contextual.has_value()) {
+                ContextualCtx<read_fonts::tables::mort::SubtableKind> ctx;
+                ctx.table = &*kind.contextual;
+                drive(MorphMachine(kind.contextual->state_table), ctx, c);
+            } else if (kind.ligature.has_value()) {
+                LigatureCtx<read_fonts::tables::mort::SubtableKind> ctx;
+                ctx.table = &*kind.ligature;
+                drive(MorphMachine(kind.ligature->state_table), ctx, c);
+            } else if (kind.non_contextual.has_value()) {
+                apply_noncontextual(*kind.non_contextual, c);
+            } else if (kind.insertion.has_value()) {
+                InsertionCtx ctx;
+                ctx.glyphs = &kind.insertion->glyphs;
+                drive(MorphMachine(kind.insertion->state_table), ctx, c);
             }
         }
     }

@@ -212,9 +212,10 @@ Source: crate `harfrust` 0.16.1.
     formats, `kern` with all four, and `trak`. `apply_morx`/`apply_kerx`/
     `apply_kern`/`apply_trak` are real planner decisions and run from the shaping
     pipeline in the same order upstream uses.
-    **Not ported**: `mort` (the pre-`morx` engine). A `mort`-only font currently
-    falls through to GSUB. Also not ported: `DUMBER_SHAPER`, so a scripted
-    shaper's extra feature requests still reach the AAT map.
+    `mort` (the pre-`morx` engine) is ported too, on the legacy state table, so a
+    font whose only shaping is `mort` now substitutes as the reference does.
+    **Not ported**: `DUMBER_SHAPER`, so a scripted shaper's extra feature requests
+    still reach the AAT map.
     **Verification**: the tables against `harfrust_aat_tables_test`, and each
     engine against a hand-built table in `harfrust_{morx,kerx,kern,trak}_test`,
     because no corpus font carries a single AAT table. The engine is therefore

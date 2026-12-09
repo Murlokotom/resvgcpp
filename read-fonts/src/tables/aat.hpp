@@ -429,10 +429,16 @@ public:
     static constexpr size_t HEADER_LEN = 8;
 
     /// Port of `StateTable::read`.
-    static std::optional<StateTable> read(const FontData& data) {
+    ///
+    /// `payload_words` is the payload width in `u16` words: 0 for `kern` (whose
+    /// entries are `newState` + `flags` only, upstream's `NoPayload`), 1 for
+    /// `mort`'s contextual and insertion machines, whose entries carry two
+    /// `i16`/`u16` payload words.
+    static std::optional<StateTable> read(const FontData& data, size_t payload_words = 0) {
         if (data.len() < HEADER_LEN) return std::nullopt;
         StateTable out;
         out.data_ = data;
+        out.payload_words_ = payload_words;
         out.n_classes_ = data.read_u16(0).value_or(0);
         out.class_offset_ = data.read_u16(2).value_or(0);
         out.state_offset_ = data.read_u16(4).value_or(0);
@@ -531,8 +537,12 @@ public:
         return entry;
     }
 
-    /// Port of `StateEntry::RAW_BYTE_LEN` for the legacy form: newState + flags.
-    [[nodiscard]] size_t state_entry_size() const { return 4; }
+    /// Port of `StateEntry::RAW_BYTE_LEN` for the legacy form:
+    /// `newState` + `flags` + the payload words.
+    [[nodiscard]] size_t state_entry_size() const { return 4 + payload_words_ * 2; }
+
+    /// The payload width this table was read with, in `u16` words.
+    [[nodiscard]] size_t payload_words() const { return payload_words_; }
 
     /// Port of `StateTable::read_value::<i16>`: an entry's kerning value, read
     /// from the subtable's own bytes at `offset`.
@@ -549,6 +559,17 @@ private:
         StateEntry out;
         out.new_state = int32_t(*new_state);
         out.flags = *flags;
+        if (payload_words_ > 0) {
+            // Port of `StateEntry<T>`'s payload: `mort`'s contextual entry is two
+            // signed word offsets, its insertion entry two table indices. Both
+            // are two words, and the caller knows which it asked for.
+            const auto first = data_.read_u16(at + 4);
+            const auto second = data_.read_u16(at + 6);
+            if (!first.has_value() || !second.has_value()) return std::nullopt;
+            out.payload_mark = *first;
+            out.payload_current = *second;
+            out.has_payload = true;
+        }
         return out;
     }
 
@@ -558,6 +579,7 @@ private:
     uint16_t class_offset_ = 0;
     uint16_t state_offset_ = 0;
     uint16_t entry_offset_ = 0;
+    size_t payload_words_ = 0;
 };
 
 } // namespace read_fonts::tables::aat
