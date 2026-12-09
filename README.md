@@ -28,7 +28,7 @@ Debug and Release builds, with identical error codes on the three negative cases
 | `fontdb` | `fontdb` | Font database and matching |
 | `read-fonts` | `read-fonts` | OpenType table reading |
 | `skrifa` | `skrifa` | Font metrics, outlines, charmaps, bitmaps |
-| `harfrust` | `harfrust` | Text shaping (links the system HarfBuzz) |
+| `harfrust` | `harfrust` | Text shaping (HarfBuzz by default, or the in-tree port) |
 | `unicode-bidi` | `unicode-bidi` | UAX #9 bidirectional algorithm |
 | `unicode-script` | `unicode-script` | Script property |
 | `unicode-vo` | `unicode-vo` | Vertical orientation property |
@@ -42,14 +42,14 @@ Every Rust baseline lives in the porting workspace, which records its upstream
 URL and the exact commit or crates.io checksum. The port is a 1:1 mirror, so a
 `.cpp` file here can always be traced back to the upstream `.rs` file it ports.
 
-Two dependencies are **linked, not ported**, because a faithful port would dwarf
-the rest of the project and the upstream library is bit-compatible:
+Text shaping has **two interchangeable backends**. By default the link is to
+HarfBuzz 15.2.0, which the Rust `harfrust` crate documents itself as matching;
+`-DRESVGCPP_HARFRUST=PORTED` instead builds the in-tree C++ port of that crate
+and links no shaping library at all. Both render the test corpus identically.
 
-* **HarfBuzz 15.2.0** for text shaping. The Rust `harfrust` crate documents itself
-  as "Matches HarfBuzz 15.2.0", so linking the same library is the exact analogue.
-* **zlib** for SVGZ decompression.
+**zlib** is linked for SVGZ decompression and is not ported.
 
-See `PORTING_PLAN.md` for the plan to replace these with first-party ports.
+See `PORTING_PLAN.md` for the remaining plan.
 
 ## Building
 
@@ -57,8 +57,8 @@ Requirements:
 
 * CMake ≥ 3.20
 * A C++20 compiler (GCC 11+, Clang 14+, MSVC 19.30+)
-* pkg-config and HarfBuzz development files (unless
-  `-DRESVGCPP_HARFRUST=PORTED`, which is not usable yet — see below)
+* pkg-config and HarfBuzz development files, unless
+  `-DRESVGCPP_HARFRUST=PORTED` is used (see below)
 * zlib
 
 ```sh
@@ -78,12 +78,17 @@ On Windows the project is developed against **MSYS2 UCRT64**; put
 | `HARFBUZZ` (default) | Link the system HarfBuzz 15.2.0, which the Rust `harfrust` crate documents itself as matching |
 | `PORTED` | Use the in-tree C++ port of `harfrust`; no external shaping library |
 
-`PORTED` is the long-term target and is filled in stage by stage: the value
-types, buffer plumbing, GSUB/GPOS table readers and layout headers are in place,
-the lookup implementations and shapers are not. Configuring with `PORTED` today
-stops with an explicit message rather than producing a library that cannot shape
-text; the switch exists so the two backends can be selected without touching any
-other flag once the port lands.
+Both are supported. `HARFBUZZ` is the default because a system library is one
+thing to link and one to trust; `PORTED` builds the whole crate from this tree
+and needs no shaping library, which is what a consumer embedding resvgcpp on a
+platform without HarfBuzz wants.
+
+`PORTED` is complete: GSUB, GPOS, normalisation, the fallback positioner and
+every shaper (Hebrew, Hangul, Thai, Arabic, Indic) are ported, and the ported
+backend renders the same 1679-document corpus pixel-identically at tolerance 0
+as the HarfBuzz one. The USE, Khmer and Myanmar shapers are not ported and fall
+back to the default shaper, which no corpus font reaches; `MODULES.md` has the
+details.
 
 ### Library type
 

@@ -1,4 +1,4 @@
-﻿// resvg C API - C++ port of the Rust resvg C API.
+// resvg C API - C++ port of the Rust resvg C API.
 //
 // This is a drop-in replacement for the upstream `resvg.h`: same types, same
 // enum order, same declarations, same documentation. Include it and link
@@ -19,9 +19,9 @@
 #include <stdint.h>
 
 #define RESVG_MAJOR_VERSION 0
-#define RESVG_MINOR_VERSION 51
+#define RESVG_MINOR_VERSION 4
 #define RESVG_PATCH_VERSION 0
-#define RESVG_VERSION "0.51.0"
+#define RESVG_VERSION "0.4.0"
 
 /**
  * @brief List of possible errors.

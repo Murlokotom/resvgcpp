@@ -7,6 +7,7 @@
 #include "shaders/pattern.hpp"
 #include "resvg/src/path.hpp"
 #include "resvg/src/clip.hpp"
+#include "resvg/src/geom.hpp"
 #include "resvg/src/filter.hpp"
 #include "resvg/src/mask.hpp"
 #include "resvg/src/image.hpp"
@@ -51,16 +52,14 @@ std::optional<std::pair<tiny_skia::Pixmap, tiny_skia::IntRect>> render_layer(
             static_cast<uint32_t>(w), static_cast<uint32_t>(h));
         if (!fr) return std::nullopt;
         // Make sure our filter region is not bigger than 4x the canvas size.
-        // Port of crate::geom::fit_to_rect(bbox, ctx.max_bbox).
-        ibbox = fr->intersect(ctx.max_bbox);
+        ibbox = geom::fit_to_rect(*fr, ctx.max_bbox);
         if (!ibbox) return std::nullopt;
     }
 
     // Without filters, every pixel of the layer only affects the same pixel of the target,
     // so the parts that don't contribute to the final image can be skipped.
     if (group.filters.empty()) {
-        // Port of crate::geom::fit_to_rect(ibbox, ctx.needed_bbox).
-        ibbox = ibbox->intersect(ctx.needed_bbox);
+        ibbox = geom::fit_to_rect(*ibbox, ctx.needed_bbox);
         if (!ibbox) return std::nullopt;
     }
 

@@ -5,6 +5,7 @@
 # mixed. A SHARED build also exports the C API resolved from any language.
 
 add_library(resvgcpp ${RESVGCPP_LIBRARY_TYPE}
+  src/geom.cpp
   src/render.cpp
   src/path.cpp
   src/clip.cpp

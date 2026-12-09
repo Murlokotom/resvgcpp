@@ -8,10 +8,25 @@ The porting process itself (Rust baselines, per-module status, comparison with t
 reference renderer) is tracked in the private porting workspace; this file only
 records what a consumer of the library sees.
 
-## [0.51.0] - 2026-12-08
+## [0.4.0] - 2026-12-08
 
-Tracks upstream resvg v0.51.0. The public C API is unchanged, so this is a
-drop-in replacement for v0.3.0.
+The public C API is unchanged, so this is a drop-in replacement for v0.3.0.
+
+This release tracks upstream **resvg v0.51.0** (`b923c756`). That number is the
+Rust renderer's version, not this project's: the port has its own 0.x line, and
+`0.4.0` is the next step on it.
+
+### Added
+
+- **A second, self-contained text-shaping backend.** `-DRESVGCPP_HARFRUST=PORTED`
+  builds the in-tree C++ port of the `harfrust` crate and links no shaping
+  library; the default keeps linking the system HarfBuzz 15.2.0 that the crate
+  documents itself as matching. The ported backend is complete - GSUB, GPOS,
+  normalisation, the fallback positioner and the Hebrew, Hangul, Thai, Arabic
+  and Indic shapers - and renders the corpus identically to the HarfBuzz one.
+  The C API is the same either way; only the `harfrust-ported` library target
+  and the absence of a HarfBuzz dependency differ. A building consumer can drop
+  HarfBuzz entirely.
 
 ### Changed
 
@@ -37,6 +52,9 @@ drop-in replacement for v0.3.0.
   `...-on-self-referencing-a-non-clipPath-element` and
   `reference-to-a-non-clipPath-element`. 1679 renderable documents, all
   pixel-identical at tolerance 0.
+
+- Both shaping backends are compared over the same 1679 documents at tolerance
+  0, and the ported one matches the HarfBuzz one pixel for pixel.
 
 ## [0.3.0] - 2026-12-06
 
