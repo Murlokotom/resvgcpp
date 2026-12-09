@@ -205,10 +205,12 @@ Source: crate `harfrust` 0.16.1.
 
   * **AAT** (`aat/{common,kern,kerx,layout,map,mod,morx,trak}.rs`, ~7,200 lines).
     The second shaping engine (`morx`/`kerx`/`kern`/`trak`), used by Apple system
-    fonts. Upstream reaches it from `plan.rs`, `planner.rs` and `shape.rs`; the
-    port has neither an AAT parser nor a `trak` reader, so `apply_morx`,
-    `apply_kerx`, `apply_kern` and `apply_trak` are always false. A font whose
-    only shaping is AAT therefore shapes with the OpenType path instead.
+    fonts. **The read-fonts side is ported**: `tables/{aat,ltag,feat,ankr,trak,
+    kern,kerx,morx,mort}.hpp` read every table AAT needs, verified by
+    `harfrust_aat_tables_test` against Apple's documented sample data. **The
+    engine is not**: `apply_morx`, `apply_kerx`, `apply_kern` and `apply_trak`
+    are still always false, so a font whose only shaping is AAT shapes with the
+    OpenType path instead.
   * **`ot/shaper/arabic_pua.rs`**: `nominal_glyph` remaps codepoints through a PUA
     table for legacy Windows symbol fonts (OS/2 page `0xB200`/`0xB300`). The port
     maps them directly, so such a font resolves glyphs differently.
