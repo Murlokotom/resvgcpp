@@ -1,97 +1,99 @@
-# Сверка с правилами портирования
+# Porting-rules audit
 
-Проверка проведена по `AGENTS.md` (корень) и `resvgcpp/AGENTS.md`. Ниже —
-что проверено, что найдено, и что с этим сделано.
+> **Point-in-time record.** This document is the audit as it was written when the
+> `harfrust` port was mid-flight; it describes gaps that have since been closed
+> (the `ot/lookup` split, `shape()`, the shapers). It is kept for provenance.
+> For the current state see `../PORTING_STATUS.md` and `../MODULES.md`.
 
-## Правило 1: «1 Rust файл → 1 C++ модуль, имена файлов совпадают»
+The check was run against `AGENTS.md` (repository root) and `resvgcpp/AGENTS.md`.
+Below: what was checked, what was found, and what was done about it.
 
-**Соблюдено** для большинства модулей: `buffer.rs` → `buffer.cpp`,
-`scale.rs` → `scale.hpp`, `set_digest.rs` → `set_digest.hpp`,
-`unicode/mod.rs` → `unicode/mod.cpp`, `ot/apply.rs` → `ot/apply.cpp`,
-`ot/gpos/mod.rs` → `ot/gpos/mod.cpp`, `ot/layout.rs` → `ot/layout.cpp`,
-`ot/map.rs` → `ot/map.cpp`.
+## Rule 1: "1 Rust file -> 1 C++ module, file names match"
 
-**Нарушено** в одном месте, и заметно: четыре Rust-файла
-(`ot/lookup/mod.rs`, `ot/lookup/build.rs`, `ot/lookup/gsub.rs`,
-`ot/lookup/gpos.rs`, плюс `ot/lookup/context.rs`) слиты в один
-`ot/lookup/lookup.cpp` — 92 KB, ~2100 строк, ~55 функций. Это прямо
-противоречит правилу и затрудняет сверку с upstream: чтобы проверить
-`apply_ligature_set`, нужно помнить, что она живёт в файле, названном по
-`mod.rs`.
+**Held** for most modules: `buffer.rs` -> `buffer.cpp`, `scale.rs` ->
+`scale.hpp`, `set_digest.rs` -> `set_digest.hpp`, `unicode/mod.rs` ->
+`unicode/mod.cpp`, `ot/apply.rs` -> `ot/apply.cpp`, `ot/gpos/mod.rs` ->
+`ot/gpos/mod.cpp`, `ot/layout.rs` -> `ot/layout.cpp`, `ot/map.rs` ->
+`ot/map.cpp`.
 
-**Исправление**: файл разделён по Rust-источникам (см. ниже).
+**Broken** in one place, and visibly: five Rust files (`ot/lookup/mod.rs`,
+`ot/lookup/build.rs`, `ot/lookup/gsub.rs`, `ot/lookup/gpos.rs`, plus
+`ot/lookup/context.rs`) were merged into a single `ot/lookup/lookup.cpp` - 92 KB,
+~2100 lines, ~55 functions. That directly contradicts the rule and makes
+comparison against upstream harder: to check `apply_ligature_set` you have to
+remember it lives in a file named after `mod.rs`.
 
-## Правило 2: «Исходник Rust комментарием в .cpp до верификации»
+**Fix**: the file was split by Rust source (see below).
 
-**Не соблюдено** ни для одного файла harfrust: Rust-исходники комментариями
-не вложены. При этом для уже верифицированных модулей правило требует их
-**удалить**, так что «не вложено» верно только для верифицированных частей.
+## Rule 2: "Keep the Rust source as a comment in the .cpp until verified"
 
-Статус по модулям:
+**Not held** for any `harfrust` file: the Rust sources are not embedded as
+comments. However, for modules already verified the rule requires them to be
+**removed**, so "not embedded" is correct only for the verified parts.
 
-| модуль | статус | что требуется |
+Per-module status:
+
+| module | status | what is required |
 |---|---|---|
-| `unicode/*`, `buffer`, `apply`, `passes`, `gpos/mod`, `scale` | верифицированы тестами против crate/HarfBuzz | ничего, блоки удалять не нужно |
-| `ot/lookup/*`, `ot/data`, `ot/layout` | частично верифицированы (синтетические таблицы + сверка GDEF с HarfBuzz) | нужен Rust-блок там, где нет полной верификации |
+| `unicode/*`, `buffer`, `apply`, `passes`, `gpos/mod`, `scale` | verified by tests against the crate/HarfBuzz | nothing; no blocks to remove |
+| `ot/lookup/*`, `ot/data`, `ot/layout` | partially verified (synthetic tables + GDEF compared against HarfBuzz) | a Rust block wherever verification is incomplete |
 
-Итог: **вкладывать Rust-блок обратно во всё не нужно и вредно** — большая
-часть проверена. Но `ot/lookup` верифицирован не полностью (см. правило 4),
-поэтому именно там блок уместен.
+Conclusion: **embedding the Rust blocks back everywhere is neither needed nor
+useful** - most of the code is verified. But `ot/lookup` is not fully verified
+(see rule 4), so that is exactly where a block belongs.
 
-## Правило 3: «Имена совпадают с Rust»
+## Rule 3: "Names match Rust"
 
-Соблюдено с задокументированными отклонениями:
+Held, with documented deviations:
 
-- `new` → `new_`, `set_language` → `set_language` (без изменений),
-  `Index` → `index_of`;
-- `GlyphProps`/`UnicodeProps` стали `glyph_props`/`unicode_props_bits`
-  (в Rust это bitflags-структуры с теми же именами, в C++ — namespace,
-  чтобы не конфликтовать с полем `glyph_props`);
-- `attach_type` → namespace с теми же именами констант.
+- `new` -> `new_`, `set_language` -> `set_language` (unchanged), `Index` ->
+  `index_of`;
+- `GlyphProps`/`UnicodeProps` became `glyph_props`/`unicode_props_bits` (in Rust
+  they are bitflags structs with those names; in C++ they are namespaces, so they
+  do not collide with the `glyph_props` field);
+- `attach_type` -> a namespace with the same constant names.
 
-Все отклонения задокументированы в комментариях на месте.
+Every deviation is documented in a comment at the point of use.
 
-## Правило 4: «Верифицировано = есть доказательство эквивалентности»
+## Rule 4: "Verified = there is evidence of equivalence"
 
-| модуль | доказательство |
+| module | evidence |
 |---|---|
-| `unicode` | 1 114 112 кодовых точек против crate, 0 расхождений |
-| GDEF/`OtData` | 17 шрифтов, 33 000+ глифов против HarfBuzz, 0 расхождений |
-| `scale`, `buffer`, `apply`, `passes`, `gpos/mod` | inline-тесты crate, перенесённые дословно |
-| `ot/lookup` (GSUB/GPOS) | синтетические таблицы, побайтово собранные в тесте |
+| `unicode` | 1,114,112 code points against the crate, 0 differences |
+| GDEF/`OtData` | 17 fonts, 33,000+ glyphs against HarfBuzz, 0 differences |
+| `scale`, `buffer`, `apply`, `passes`, `gpos/mod` | the crate's inline tests, transcribed verbatim |
+| `ot/lookup` (GSUB/GPOS) | synthetic tables assembled byte by byte in the test |
 
-Последнее — **слабое звено**: синтетические таблицы доказывают, что порт
-читает *те таблицы, которые я собрал*, а не что он читает реальные шрифтовые
-таблицы так же, как upstream. Пока `shape()` не портирован, полной проверки
-быть не может, и это записано в `PORTING_STATUS.md` как «partial».
+The last one is the **weak link**: synthetic tables prove the port reads *the
+tables I assembled*, not that it reads real font tables the way upstream does.
+While `shape()` was unported there could be no full check, and
+`PORTING_STATUS.md` recorded this as "partial".
 
-## Правило 5: «Не изобретать алгоритмы»
+## Rule 5: "Do not invent algorithms"
 
-Нарушений не найдено: все отклонения, встреченные по ходу (знак `y_offset`
-у курсива, `sequence_index`, компонент марки), были **моими ошибками в
-тестах**, а код приведён к Rust, а не наоборот. Три случая зафиксированы в
-`HISTORY.md`.
+No violations found: every deviation encountered along the way (the sign of
+`y_offset` for cursive, `sequence_index`, the mark component) was **a mistake in
+my tests**, and the code was brought back to Rust rather than the reverse. Three
+cases are recorded in `HISTORY.md`.
 
-## Расхождение, требующее решения
+## A divergence that needed a decision
 
-`read-fonts` в Rust владеет *чтением таблиц* (`generated_gsub.rs`,
-`generated_gpos.rs`, `generated_layout.rs`), а `harfrust` — применением
-(`ot/lookup/gsub.rs`, `ot/lookup/gpos.rs`). В порте чтение GSUB/GPOS-таблиц
-оказалось **внутри** `harfrust/src/ot/lookup/lookup.cpp` (17 функций
-`read_*`), потому что `read-fonts` портировался только под нужды `usvg`.
+In Rust `read-fonts` owns *table reading* (`generated_gsub.rs`,
+`generated_gpos.rs`, `generated_layout.rs`) and `harfrust` owns *application*
+(`ot/lookup/gsub.rs`, `ot/lookup/gpos.rs`). In the port, GSUB/GPOS table reading
+ended up **inside** `harfrust/src/ot/lookup/lookup.cpp` (17 `read_*` functions),
+because `read-fonts` was ported only as far as `usvg` needs.
 
-Это отклонение от того, как разложены крейты, и его стоит либо принять
-сознательно, либо исправить:
+That is a deviation from how the crates are laid out, and it should either be
+accepted deliberately or fixed:
 
-- **Принять**: `read-fonts` в порте — «то, что нужно usvg», а harfrust читает
-  свои таблицы сам. Тогда это надо записать в `MODULES.md` как решение.
-- **Исправить**: перенести `read_*` в `read-fonts/src/tables/{gsub,gpos}.hpp`,
-  как в Rust, и оставить в `harfrust/ot/lookup/*` только применение.
+- **Accept**: `read-fonts` in this port is "what `usvg` needs", and `harfrust`
+  reads its own tables. Then record it in `MODULES.md` as a decision.
+- **Fix**: move `read_*` into `read-fonts/src/tables/{gsub,gpos}.hpp`, as in
+  Rust, and leave only application in `harfrust/ot/lookup/*`.
 
-**Решение: принять.** 
-ead-fonts в порте — «то, что нужно usvg», а
-harfrust читает свои таблицы сам. Записано в MODULES.md с обоснованием и
-ценой: будущему потребителю, которому нужен разбор GSUB/GPOS без шейпинга,
-придётся идти в harfrust, а не в 
-ead-fonts. Если такой появится, читатели
-переезжают.
+**Decision: accept.** `read-fonts` in this port is "what `usvg` needs", and
+`harfrust` reads its own tables. Recorded in `MODULES.md` with the rationale and
+the cost: a future consumer that wants GSUB/GPOS parsing without shaping will
+have to go to `harfrust`, not to `read-fonts`. If such a consumer appears, the
+readers move.
