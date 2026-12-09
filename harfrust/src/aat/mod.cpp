@@ -5,6 +5,7 @@
 #include "aat/mod.hpp"
 
 #include "aat/kern.hpp"
+#include "aat/kerx.hpp"
 
 #include <algorithm>
 
@@ -77,6 +78,10 @@ const KernTableCache* AatData::kern_cache() const {
     return cache_ != nullptr ? cache_->kern_cache() : nullptr;
 }
 
+const KerxTableCache* AatData::kerx_cache() const {
+    return cache_ != nullptr ? cache_->kerx_cache() : nullptr;
+}
+
 AatData AatCache::data() const {
     AatData out(&tables_);
     out.set_cache(this);
@@ -89,6 +94,14 @@ const KernTableCache* AatCache::kern_cache() const {
     kern_cache_ = std::make_unique<KernTableCache>(
         KernTableCache::new_(*tables_.kern, tables_.num_glyphs));
     return kern_cache_.get();
+}
+
+const KerxTableCache* AatCache::kerx_cache() const {
+    if (kerx_cache_ != nullptr) return kerx_cache_.get();
+    if (!tables_.kerx.has_value()) return nullptr;
+    kerx_cache_ = std::make_unique<KerxTableCache>(
+        KerxTableCache::new_(*tables_.kerx, tables_.num_glyphs));
+    return kerx_cache_.get();
 }
 
 } // namespace harfrust::aat

@@ -36,8 +36,9 @@ public:
         return set;
     }
 
-    /// Port of `U32Set::insert`.
-    void insert(uint32_t value) {
+    /// Port of `U32Set::insert`: returns whether the value was new, which the
+    /// AAT reachability walks use to decide what to enqueue.
+    bool insert(uint32_t value) {
         // Find the first range whose end is >= value.
         size_t lo = 0;
         size_t hi = ranges_.size();
@@ -50,9 +51,9 @@ public:
             }
         }
 
-        // Overlaps or touches the range before?
+        // Already present?
         if (lo < ranges_.size() && ranges_[lo].first <= value && value <= ranges_[lo].second) {
-            return;
+            return false;
         }
         const bool joins_prev = lo > 0 && ranges_[lo - 1].second != UINT32_MAX &&
                                 ranges_[lo - 1].second + 1 == value;
@@ -69,6 +70,7 @@ public:
         } else {
             ranges_.insert(ranges_.begin() + std::ptrdiff_t(lo), U32Range{value, value});
         }
+        return true;
     }
 
     /// Port of `U32Set::contains`.

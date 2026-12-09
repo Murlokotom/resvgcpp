@@ -146,7 +146,7 @@ KernSubtableCache::KernSubtableCache(const Subtable& subtable, uint32_t num_glyp
             if (machine.has_value()) {
                 class_cache.emplace();
                 start_end_safe_to_break = collect_start_end_safe_to_break(*machine);
-                this->safe_to_break = build_legacy_safe_to_break(
+                this->safe_to_break_slice = build_legacy_safe_to_break(
                     safe_to_break, *machine, legacy_is_actionable, legacy_can_advance);
                 collect_initial_glyphs(*machine, first_set, num_glyphs);
             }
@@ -186,7 +186,7 @@ KernSubtableCache::KernSubtableCache(const Subtable& subtable, uint32_t num_glyp
 size_t KernSubtableCache::retained_bytes() const {
     return sizeof(KernSubtableCache) + sizeof(ClassCache) +
            (pair_filter.has_value() ? sizeof(PairFilter) : 0) + set_heap_bytes(first_set) +
-           set_heap_bytes(second_set) + safe_to_break.accel_bytes();
+           set_heap_bytes(second_set) + safe_to_break_slice.accel_bytes();
 }
 
 KernTableCache KernTableCache::new_(const read_fonts::tables::kern::Kern& kern,
@@ -542,7 +542,7 @@ bool apply_kern(const ShapePlan& plan, const LayoutData& layout, Scale scale, Bu
                                     ? const_cast<ClassCache*>(&*subtable_cache.class_cache)
                                     : nullptr;
         c.start_end_safe_to_break = subtable_cache.start_end_safe_to_break;
-        c.safe_to_break = safe_to_break_view(cache.safe_to_break, subtable_cache.safe_to_break);
+        c.safe_to_break = safe_to_break_view(cache.safe_to_break, subtable_cache.safe_to_break_slice);
 
         if (!c.buffer_intersects_machine()) continue;
 

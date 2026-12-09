@@ -257,6 +257,13 @@ public:
         return {std::span<GlyphInfo>(info_.data(), n),
                 std::span<GlyphPosition>(pos_.data(), n)};
     }
+    /// Port of `cur_pos_mut`: the position of the glyph at the cursor, or
+    /// `nullptr` when the cursor is past the live run.
+    [[nodiscard]] GlyphPosition* cur_pos_mut() {
+        if (idx_ >= len_ || idx_ >= pos_.size()) return nullptr;
+        return &pos_[idx_];
+    }
+
     /// Port of `glyph_positions`.
     [[nodiscard]] const std::vector<GlyphPosition>& glyph_positions() const { return pos_; }
     /// Port of `glyph_positions_mut`.

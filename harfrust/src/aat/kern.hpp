@@ -48,7 +48,8 @@ private:
 /// Port of `KernSubtableCache`.
 struct KernSubtableCache {
     uint64_t start_end_safe_to_break = 0;
-    SafeToBreakSubtable safe_to_break;
+    /// This subtable's slice of the table's accelerator storage.
+    SafeToBreakSubtable safe_to_break_slice;
     U32Set first_set;
     SetDigest first_digest;
     U32Set second_set;

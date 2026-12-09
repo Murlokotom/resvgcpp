@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -21,6 +22,17 @@ namespace read_fonts::tables::aat {
 /// Port of `LookupValue`: the value type a `Lookup` yields. The port only needs
 /// the two the AAT tables use.
 enum class LookupValueKind { U16, U32 };
+
+/// The sink `collect_glyphs` writes into.
+///
+/// `read-fonts` cannot name `harfrust`'s `U32Set` (the dependency points the
+/// other way), so the reader takes the one operation it needs. `harfrust` passes
+/// a thin wrapper over `U32Set`.
+class U32Collector {
+public:
+    virtual ~U32Collector() = default;
+    virtual void insert(uint32_t value) = 0;
+};
 
 [[nodiscard]] constexpr size_t lookup_value_size(LookupValueKind kind) {
     return kind == LookupValueKind::U16 ? 2 : 4;
@@ -56,13 +68,108 @@ public:
         return read_value(index, LookupValueKind::U32);
     }
 
+    /// Port of `Lookup::collect_glyphs`: every glyph the lookup covers.
+    ///
+    /// Used by the AAT preprocessing to answer "can this machine see this
+    /// glyph" without a per-glyph probe, so the enum must cover exactly the
+    /// indices `value()` would resolve.
+    void collect_glyphs(U32Collector& sink,
+                        const std::function<bool(uint32_t)>& filter) const {
+        switch (format_) {
+            case 0: {
+                // A dense array; its length is the remaining bytes.
+                if (base_ + 2 > data_.len()) return;
+                const size_t n = (data_.len() - base_ - 2) / 2;
+                for (size_t i = 0; i < n; ++i) {
+                    if (filter(uint32_t(i))) sink.insert(uint32_t(i));
+                }
+                break;
+            }
+            case 2: {
+                const auto n_units = data_.read_u16(base_ + 4);
+                if (!n_units.has_value()) return;
+                for (size_t i = 0; i < *n_units; ++i) {
+                    const auto last = data_.read_u16(base_ + 12 + i * 6);
+                    const auto first = data_.read_u16(base_ + 14 + i * 6);
+                    const auto value = data_.read_u16(base_ + 16 + i * 6);
+                    if (!last.has_value() || !first.has_value() || !value.has_value()) return;
+                    if (!filter(*value)) continue;
+                    for (uint32_t g = *first; g <= *last; ++g) sink.insert(g);
+                }
+                break;
+            }
+            case 4: {
+                const auto n_units = data_.read_u16(base_ + 4);
+                if (!n_units.has_value()) return;
+                for (size_t i = 0; i < *n_units; ++i) {
+                    const auto last = data_.read_u16(base_ + 12 + i * 6);
+                    const auto first = data_.read_u16(base_ + 14 + i * 6);
+                    const auto offset = data_.read_u16(base_ + 16 + i * 6);
+                    if (!last.has_value() || !first.has_value() || !offset.has_value()) return;
+                    // The value for each covered glyph is read from the offset
+                    // array, so the filter sees each one.
+                    for (uint32_t g = *first; g <= *last; ++g) {
+                        const auto v = read_value(uint16_t(g), LookupValueKind::U16);
+                        if (v.has_value() && filter(*v)) sink.insert(g);
+                    }
+                }
+                break;
+            }
+            case 6: {
+                const auto n_units = data_.read_u16(base_ + 4);
+                if (!n_units.has_value()) return;
+                const size_t entry = 2 + 2;
+                for (size_t i = 0; i < *n_units; ++i) {
+                    const auto glyph = data_.read_u16(base_ + 12 + i * entry);
+                    const auto value = data_.read_u16(base_ + 12 + i * entry + 2);
+                    if (!glyph.has_value() || !value.has_value()) return;
+                    if (filter(*value)) sink.insert(*glyph);
+                }
+                break;
+            }
+            case 8: {
+                const auto first = data_.read_u16(base_ + 2);
+                const auto count = data_.read_u16(base_ + 4);
+                if (!first.has_value() || !count.has_value()) return;
+                for (uint32_t i = 0; i < *count; ++i) {
+                    if (filter(uint32_t(*first) + i)) sink.insert(uint32_t(*first) + i);
+                }
+                break;
+            }
+            case 10: {
+                const auto first = data_.read_u16(base_ + 4);
+                const auto count = data_.read_u16(base_ + 6);
+                if (!first.has_value() || !count.has_value()) return;
+                for (uint32_t i = 0; i < *count; ++i) {
+                    if (filter(uint32_t(*first) + i)) sink.insert(uint32_t(*first) + i);
+                }
+                break;
+            }
+            default: return;
+        }
+    }
+
 private:
     /// The shared body of `Lookup::{0,2,4,6,8,10}::value`.
+    ///
+    /// Record offsets, which is where a hand-written reader goes wrong:
+    ///  * format 0  values start at 2, one per glyph;
+    ///  * format 2  a **12-byte** header, then `n_units` records of
+    ///              `(last, first, value)` - six bytes each, starting at +12;
+    ///  * format 4  the same 12-byte header and six-byte records, but the record
+    ///              holds an offset to a value array indexed from `first`;
+    ///  * format 6  the same 12-byte header, then `(glyph, value)` records
+    ///              starting at +12;
+    ///  * format 8  `(first_glyph, glyph_count)` then the values;
+    ///  * format 10 `(unit_size, first_glyph, glyph_count)` then the values.
     std::optional<uint32_t> read_value(uint16_t index, LookupValueKind kind) const {
         const size_t size = lookup_value_size(kind);
         const auto read_at = [&](size_t at) -> std::optional<uint32_t> {
-            return kind == LookupValueKind::U16 ? std::optional<uint32_t>(data_.read_u16(at).value_or(0))
-                                                : data_.read_u32(at);
+            if (kind == LookupValueKind::U16) {
+                const auto v = data_.read_u16(at);
+                return v.has_value() ? std::optional<uint32_t>(*v) : std::nullopt;
+            }
+            return data_.read_u32(at);
         };
 
         switch (format_) {
@@ -71,7 +178,6 @@ private:
                 return read_at(base_ + 2 + size_t(index) * size);
             }
             case 2: {
-                // Segments of (last, first, value); binary search on `first`.
                 const auto n_units = data_.read_u16(base_ + 4);
                 if (!n_units.has_value()) return std::nullopt;
                 size_t lo = 0;
@@ -80,7 +186,7 @@ private:
                 bool exact = false;
                 while (lo < hi) {
                     const size_t mid = lo + (hi - lo) / 2;
-                    const auto first = segment_first(base_, mid);
+                    const auto first = segment_first(mid);
                     if (!first.has_value()) return std::nullopt;
                     if (*first < index) {
                         lo = mid + 1;
@@ -96,15 +202,13 @@ private:
                     if (lo == 0) return std::nullopt;
                     found = lo - 1;
                 }
-                const auto last = segment_last(base_, found);
-                const auto first = segment_first(base_, found);
+                const auto last = segment_last(found);
+                const auto first = segment_first(found);
                 if (!last.has_value() || !first.has_value()) return std::nullopt;
                 if (index < *first || index > *last) return std::nullopt;
-                return read_at(base_ + 6 + found * 6 + 4);
+                return read_at(base_ + 12 + found * 6 + 4);
             }
             case 4: {
-                // Segments of (last, first, value_offset); the value is an array
-                // at that offset, indexed from the segment's first glyph.
                 const auto n_units = data_.read_u16(base_ + 4);
                 if (!n_units.has_value()) return std::nullopt;
                 size_t lo = 0;
@@ -113,7 +217,7 @@ private:
                 bool exact = false;
                 while (lo < hi) {
                     const size_t mid = lo + (hi - lo) / 2;
-                    const auto first = segment_first(base_, mid);
+                    const auto first = segment_first(mid);
                     if (!first.has_value()) return std::nullopt;
                     if (*first < index) {
                         lo = mid + 1;
@@ -129,9 +233,9 @@ private:
                     if (lo == 0) return std::nullopt;
                     found = lo - 1;
                 }
-                const auto last = segment_last(base_, found);
-                const auto first = segment_first(base_, found);
-                const auto offset = data_.read_u16(base_ + 6 + found * 6 + 4);
+                const auto last = segment_last(found);
+                const auto first = segment_first(found);
+                const auto offset = data_.read_u16(base_ + 12 + found * 6 + 4);
                 if (!last.has_value() || !first.has_value() || !offset.has_value()) {
                     return std::nullopt;
                 }
@@ -147,44 +251,47 @@ private:
                 size_t hi = *n_units;
                 while (lo < hi) {
                     const size_t mid = lo + (hi - lo) / 2;
-                    const auto glyph = data_.read_u16(base_ + 6 + mid * entry);
+                    const auto glyph = data_.read_u16(base_ + 12 + mid * entry);
                     if (!glyph.has_value()) return std::nullopt;
                     if (*glyph < index) {
                         lo = mid + 1;
                     } else if (*glyph > index) {
                         hi = mid;
                     } else {
-                        return read_at(base_ + 6 + mid * entry + 2);
+                        return read_at(base_ + 12 + mid * entry + 2);
                     }
                 }
                 return std::nullopt;
             }
             case 8: {
                 // A contiguous run: first glyph, count, then the values.
-                const auto count = data_.read_u16(base_ + 4);
-                if (!count.has_value() || index >= *count) return std::nullopt;
-                return read_at(base_ + 6 + size_t(index) * size);
-            }
-            case 10: {
-                // A run: first glyph, count, then the values.
                 const auto first = data_.read_u16(base_ + 2);
                 const auto count = data_.read_u16(base_ + 4);
                 if (!first.has_value() || !count.has_value()) return std::nullopt;
                 if (index < *first || index >= uint16_t(*first + *count)) return std::nullopt;
                 return read_at(base_ + 6 + size_t(index - *first) * size);
             }
+            case 10: {
+                // A run: unit size, first glyph, count, then the values.
+                const auto first = data_.read_u16(base_ + 4);
+                const auto count = data_.read_u16(base_ + 6);
+                if (!first.has_value() || !count.has_value()) return std::nullopt;
+                if (index < *first || index >= uint16_t(*first + *count)) return std::nullopt;
+                return read_at(base_ + 8 + size_t(index - *first) * size);
+            }
             default:
                 return std::nullopt;
         }
     }
 
-    /// `LookupSegment2::first_glyph` for format 2, `LookupSegment4::first_glyph`
-    /// for format 4 — both are the second u16 of the 6-byte record.
-    std::optional<uint16_t> segment_first(size_t base, size_t i) const {
-        return data_.read_u16(base + 6 + i * 6);
+    /// `LookupSegment2::first_glyph` / `LookupSegment4::first_glyph`: the
+    /// second u16 of the six-byte record.
+    std::optional<uint16_t> segment_first(size_t i) const {
+        return data_.read_u16(base_ + 14 + i * 6);
     }
-    std::optional<uint16_t> segment_last(size_t base, size_t i) const {
-        return data_.read_u16(base + 6 + i * 6);
+    /// `LookupSegment2::last_glyph` / `LookupSegment4::last_glyph`: the first.
+    std::optional<uint16_t> segment_last(size_t i) const {
+        return data_.read_u16(base_ + 12 + i * 6);
     }
 
     FontData data_;
@@ -244,6 +351,8 @@ public:
     }
 
     [[nodiscard]] size_t n_classes() const { return n_classes_; }
+    /// Port of `ExtendedStateTable::class_table`: the glyph -> class lookup.
+    [[nodiscard]] const Lookup& class_table() const { return class_table_; }
     /// Port of the `state_array` slice: u16 cells from the offset to the end.
     [[nodiscard]] FontData state_array() const { return data_; }
     /// Port of `ExtendedStateTable::header.state_array_offset()`.

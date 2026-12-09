@@ -1,11 +1,18 @@
 // Port of read-fonts-0.47.0/src/tables/kerx.rs (+ generated_kerx.rs).
 //
-// The Apple extended kerning table: a versioned header, then subtables with
-// 32-bit lengths, each carrying a 32-bit coverage field.
+// The Apple extended kerning table: a versioned header, then subtables that
+// carry their own length, a 32-bit coverage word and a tuple count.
 //
-// `kern`'s format-0 pairs and this table's format-0 pairs are the same record,
-// so `Subtable0Pair` and `pair_kerning` live here and `kern.hpp` uses them, as
-// upstream does with its `pub use`.
+// Layout rule that catches every implementation: **`Subtable::full_data` is the
+// whole subtable including its 12-byte header, while every offset inside format
+// 2, 4 and 6 is relative to the subtable start.** Upstream's `Subtable::data()`
+// is the *body*, and each reader subtracts `HEADER_LEN` from its offsets before
+// slicing the body. The port stores `body` in the format records and subtracts
+// the header at the same points.
+//
+// `kern`'s format-0 pairs are the same record, so `Subtable0Pair` and
+// `pair_kerning` live here and `kern.hpp` uses them, as upstream's `pub use`
+// does.
 
 #pragma once
 
@@ -14,6 +21,7 @@
 #include <vector>
 
 #include "font_data.hpp"
+#include "tables/aat.hpp"
 #include "types.hpp"
 
 namespace read_fonts::tables::kerx {
@@ -49,131 +57,157 @@ inline std::optional<int32_t> pair_kerning(const std::vector<Subtable0Pair>& pai
     return std::nullopt;
 }
 
+/// Port of `Subtable0`: a sorted list of glyph pairs.
+struct Subtable0 {
+    std::vector<Subtable0Pair> pairs;
+
+    /// Port of `Subtable0::kerning`.
+    std::optional<int32_t> kerning(uint32_t left, uint32_t right) const {
+        return pair_kerning(pairs, left, right);
+    }
+};
+
 /// Port of `Subtable1`: a state machine plus its kerning values.
 struct Subtable1 {
-    /// The state table body; the AAT engine reads it with `aat::StateTable`.
-    FontData state_table_data;
-    /// Contains the set of kerning values, one for each state.
+    /// Port of `Subtable1::state_table`: the extended machine at the body start.
+    aat::ExtendedStateTable state_table;
+    /// Port of `Subtable1::values`: i16 values from the values offset to the end
+    /// of the subtable.
     std::vector<int16_t> values;
 };
 
-/// Port of `Subtable2`: class-based, with 32-bit offsets.
+/// Port of `Subtable2`: class-based kerning with 32-bit offsets.
 struct Subtable2 {
+    /// Port of `Subtable2::data`: the subtable body.
     FontData data;
-    /// Left-hand offset table: `first glyph, count, then u16 offsets` — the same
-    /// `Lookup` format 0, which the shared reader handles.
-    struct ClassTable {
-        uint16_t first_glyph = 0;
-        std::vector<uint16_t> offsets;
+    /// Port of `Subtable2::left_offset_table` / `right_offset_table`.
+    aat::Lookup left_offset_table;
+    aat::Lookup right_offset_table;
+    /// Port of `Subtable2::array`: i16 values from the array offset to the end.
+    std::vector<int16_t> array;
 
-        std::optional<uint16_t> value(uint32_t glyph) const {
-            if (glyph < first_glyph) return std::nullopt;
-            const size_t index = glyph - first_glyph;
-            if (index >= offsets.size()) return std::nullopt;
-            return offsets[index];
-        }
-    };
-    ClassTable left_offset_table;
-    ClassTable right_offset_table;
-    size_t array_offset = 0;
-    size_t header_len = 0;
-
+    /// Port of `Subtable2::kerning`.
+    ///
+    /// The class values are byte offsets into the kerning array: the left values
+    /// are pre-multiplied by the row width and the right values by the size of
+    /// one value (two bytes), so the sum halves into an array index.
     std::optional<int32_t> kerning(uint32_t left, uint32_t right) const {
-        const size_t left_offset = left_offset_table.value(left).value_or(0);
-        const size_t right_offset = right_offset_table.value(right).value_or(0);
-        if (left_offset < header_len) return std::nullopt;
-        const size_t base = left_offset - header_len;
-        if (base < array_offset) return std::nullopt;
-        const auto value = data.read_i16(base + right_offset);
-        return value.has_value() ? std::optional<int32_t>(int32_t(*value)) : std::nullopt;
+        if (left > 0xFFFF || right > 0xFFFF) return std::nullopt;
+        const uint32_t left_offset = left_offset_table.value_u16(uint16_t(left)).value_or(0);
+        const uint32_t right_offset = right_offset_table.value_u16(uint16_t(right)).value_or(0);
+        const size_t idx = (size_t(left_offset) + size_t(right_offset)) / 2;
+        if (idx >= array.size()) return std::nullopt;
+        return int32_t(array[idx]);
     }
 };
 
-/// Port of `Subtable4`: a list of `(left, right, value)` triples over ranges.
+/// Port of `Subtable4Actions`: what a type-4 action index points into.
+struct Subtable4Actions {
+    enum class Kind { ControlPoints, AnchorPoints, ControlPointCoords };
+    Kind kind = Kind::ControlPoints;
+    /// Control points / anchor indices are `u16`; coordinates are `i16`.
+    std::vector<uint16_t> points;
+    std::vector<int16_t> coords;
+};
+
+/// Port of `Subtable4`: a state machine doing cursive/mark attachment.
 struct Subtable4 {
-    struct RangedPair {
-        uint16_t left_first = 0;
-        uint16_t left_last = 0;
-        uint16_t right_first = 0;
-        uint16_t right_last = 0;
-        int16_t value = 0;
-    };
-    std::vector<RangedPair> pairs;
-
-    std::optional<int32_t> kerning(uint32_t left, uint32_t right) const {
-        for (const RangedPair& pair : pairs) {
-            if (left >= pair.left_first && left <= pair.left_last && right >= pair.right_first &&
-                right <= pair.right_last) {
-                return int32_t(pair.value);
-            }
-        }
-        return std::nullopt;
-    }
+    aat::ExtendedStateTable state_table;
+    uint32_t flags = 0;
+    Subtable4Actions actions;
 };
 
-/// Port of `Subtable6`: 32-bit coverage and 32-bit-indexed lookup tables.
+/// Port of `Subtable6`: a row/column lookup pair indexing a kerning matrix.
 struct Subtable6 {
-    FontData data;
-    size_t header_len = 0;
-    /// The row/column lookup offsets.
-    struct LongLookup {
-        FontData data;
-        size_t base = 0;
-        uint16_t format = 0;
-        std::optional<uint32_t> value(uint32_t index) const {
-            const auto at = [&](size_t off) -> std::optional<uint32_t> {
-                return format == 8 ? data.read_u32(off) : std::nullopt;
-            };
-            (void)at;
-            (void)index;
-            return std::nullopt;
-        }
-    };
-    std::vector<std::pair<uint32_t, uint32_t>> rows;
-    std::vector<int16_t> values;
+    /// Port of `Subtable6::ShortValues` / `LongValues`.
     bool long_values = false;
+    /// The subtable body; only the tuple path would need it, and format 6
+    /// resolves tuples through its own vector, so it is kept for the shared
+    /// pair-helper signature.
+    FontData data;
+    aat::Lookup rows;
+    aat::Lookup columns;
+    /// The matrix, `i16` for short values and `i32` for long ones.
+    std::vector<int16_t> short_array;
+    std::vector<int32_t> long_array;
+    /// Port of the optional `kerning_vector`: when present, the matrix holds
+    /// offsets into it (in half-units) rather than values.
+    std::optional<std::vector<int16_t>> kerning_vector;
 
+    /// Port of `Subtable6::kerning`.
     std::optional<int32_t> kerning(uint32_t left, uint32_t right) const {
-        for (const auto& [l, r] : rows) {
-            if (l == left && r == right) {
-                const size_t index = size_t(&l - &rows.front().first);
-                if (index < values.size()) return int32_t(values[index]);
-            }
+        if (left > 0xFFFF || right > 0xFFFF) return std::nullopt;
+        const auto tuple_kern = [&](int32_t value) -> std::optional<int32_t> {
+            if (!kerning_vector.has_value()) return value;
+            const size_t ix = size_t(value) >> 1;
+            if (ix >= kerning_vector->size()) return std::nullopt;
+            return int32_t((*kerning_vector)[ix]);
+        };
+        if (long_values) {
+            const size_t left_idx = rows.value_u32(uint16_t(left)).value_or(0);
+            const size_t right_idx = columns.value_u32(uint16_t(right)).value_or(0);
+            const size_t idx = left_idx + right_idx;
+            if (idx >= long_array.size()) return std::nullopt;
+            return tuple_kern(long_array[idx]);
         }
-        return std::nullopt;
+        const size_t left_idx = rows.value_u16(uint16_t(left)).value_or(0);
+        const size_t right_idx = columns.value_u16(uint16_t(right)).value_or(0);
+        const size_t idx = left_idx + right_idx;
+        if (idx >= short_array.size()) return std::nullopt;
+        return tuple_kern(int32_t(short_array[idx]));
     }
 };
 
-/// Port of `Subtable`: one subtable of the table, with its kind.
-struct Subtable {
-    /// Length, coverage and tuple count are all u32; the header is 12 bytes.
-    static constexpr size_t HEADER_LEN = 12;
-
-    uint32_t length = 0;
-    uint32_t coverage = 0;
-    uint32_t tuple_count = 0;
-    uint16_t format = 0;
-
+/// Port of `SubtableKind`: one parsed subtable body.
+struct SubtableKind {
+    std::optional<Subtable0> format0;
     std::optional<Subtable1> format1;
     std::optional<Subtable2> format2;
     std::optional<Subtable4> format4;
     std::optional<Subtable6> format6;
 
-    /// Port of `Subtable::is_vertical`.
-    [[nodiscard]] bool is_vertical() const { return (coverage & 0x80000000) != 0; }
-    /// Port of `Subtable::is_horizontal`.
-    [[nodiscard]] bool is_horizontal() const { return !is_vertical(); }
-    /// Port of `Subtable::is_cross_stream`.
-    [[nodiscard]] bool is_cross_stream() const { return (coverage & 0x40000000) != 0; }
-    /// Port of `Subtable::is_variable`.
-    [[nodiscard]] bool is_variable() const { return (coverage & 0x20000000) != 0; }
+    [[nodiscard]] bool is_format0() const { return format0.has_value(); }
+    [[nodiscard]] bool is_format1() const { return format1.has_value(); }
+    [[nodiscard]] bool is_format2() const { return format2.has_value(); }
+    [[nodiscard]] bool is_format4() const { return format4.has_value(); }
+    [[nodiscard]] bool is_format6() const { return format6.has_value(); }
 
+    /// Port of the shared `simple_kerning` on the three pair formats.
     std::optional<int32_t> kerning(uint32_t left, uint32_t right) const {
+        if (format0.has_value()) return format0->kerning(left, right);
         if (format2.has_value()) return format2->kerning(left, right);
-        if (format4.has_value()) return format4->kerning(left, right);
         if (format6.has_value()) return format6->kerning(left, right);
         return std::nullopt;
     }
+};
+
+/// Port of `Subtable`: one subtable of the table, with its parsed kind.
+struct Subtable {
+    /// Port of `Subtable::HEADER_LEN`: length, coverage, tuple count, all u32.
+    static constexpr size_t HEADER_LEN = 12;
+
+    uint32_t length = 0;
+    uint32_t coverage = 0;
+    uint32_t tuple_count = 0;
+    /// Port of `Subtable::full_data`: the whole subtable, header included.
+    FontData full_data;
+    /// Port of `Subtable::data()`: the body after the header.
+    FontData body;
+    /// Port of `Subtable::kind()`: `nullopt` if the body is unreadable.
+    std::optional<SubtableKind> kind;
+
+    /// Port of `Subtable::is_vertical`.
+    [[nodiscard]] bool is_vertical() const { return (coverage & 0x80000000u) != 0; }
+    /// Port of `Subtable::is_horizontal`.
+    [[nodiscard]] bool is_horizontal() const { return !is_vertical(); }
+    /// Port of `Subtable::is_cross_stream`.
+    [[nodiscard]] bool is_cross_stream() const { return (coverage & 0x40000000u) != 0; }
+    /// Port of `Subtable::is_variable`.
+    [[nodiscard]] bool is_variable() const { return (coverage & 0x20000000u) != 0; }
+    /// Port of `Subtable::process_direction`: true means right-to-left.
+    [[nodiscard]] bool process_direction() const { return (coverage & 0x10000000u) != 0; }
+    /// Port of `Subtable::data()`.
+    [[nodiscard]] const FontData& data() const { return body; }
 };
 
 /// Port of `Kerx`.
@@ -191,7 +225,7 @@ public:
         return kerx;
     }
 
-    uint32_t n_tables() const { return *data_.read_u32(4); }
+    uint32_t n_tables() const { return data_.read_u32(4).value_or(0); }
 
     /// Port of `Kerx::subtables`.
     std::vector<Subtable> subtables() const {
@@ -204,79 +238,18 @@ public:
             const auto coverage = data_.read_u32(at + 4);
             const auto tuple_count = data_.read_u32(at + 8);
             if (!length.has_value() || !coverage.has_value() || !tuple_count.has_value()) break;
-            if (*length == 0 || at + *length > data_.len()) break;
+            // `read_len_at` returns the length field as-is, so it includes the
+            // header; a subtable that claims less than its own header is broken.
+            if (*length < Subtable::HEADER_LEN || at + *length > data_.len()) break;
 
             Subtable sub;
             sub.length = *length;
             sub.coverage = *coverage;
             sub.tuple_count = *tuple_count;
-            sub.format = uint16_t(*coverage & 0xFF);
+            sub.full_data = data_.slice(at, at + *length).value_or(FontData{});
+            sub.body = data_.slice(at + Subtable::HEADER_LEN, at + *length).value_or(FontData{});
+            sub.kind = read_kind(sub.body, sub.coverage, sub.tuple_count);
 
-            const FontData body =
-                data_.slice(at + Subtable::HEADER_LEN, at + *length).value_or(FontData{});
-            switch (sub.format) {
-                case 1: {
-                    // The state table starts at the body; the values offset is
-                    // the u32 after the state table header (which the engine
-                    // parses, so the raw bytes are kept).
-                    Subtable1 s1;
-                    s1.state_table_data = body;
-                    sub.format1 = std::move(s1);
-                    break;
-                }
-                case 2: {
-                    Subtable2 s2;
-                    s2.data = body;
-                    s2.header_len = Subtable::HEADER_LEN;
-                    // rowWidth is skipped; the offsets are from the subtable
-                    // start, so subtract the header.
-                    const auto row_width = body.read_u16(0);
-                    const auto left_off = body.read_u16(2);
-                    const auto right_off = body.read_u16(4);
-                    const auto array_off = body.read_u32(6);
-                    if (!row_width.has_value() || !left_off.has_value() ||
-                        !right_off.has_value() || !array_off.has_value()) {
-                        break;
-                    }
-                    s2.array_offset = *array_off >= Subtable::HEADER_LEN
-                                          ? *array_off - Subtable::HEADER_LEN
-                                          : 0;
-                    s2.left_offset_table = read_class_table(body, *left_off);
-                    s2.right_offset_table = read_class_table(body, *right_off);
-                    sub.format2 = std::move(s2);
-                    break;
-                }
-                case 4: {
-                    Subtable4 s4;
-                    const auto n_pairs = body.read_u32(0);
-                    for (uint32_t p = 0; p < n_pairs.value_or(0); ++p) {
-                        const size_t o = 4 + size_t(p) * 12;
-                        const auto lf = body.read_u16(o);
-                        const auto ll = body.read_u16(o + 2);
-                        const auto rf = body.read_u16(o + 4);
-                        const auto rl = body.read_u16(o + 6);
-                        const auto v = body.read_i16(o + 8);
-                        if (!lf.has_value() || !ll.has_value() || !rf.has_value() ||
-                            !rl.has_value() || !v.has_value()) {
-                            break;
-                        }
-                        s4.pairs.push_back(Subtable4::RangedPair{*lf, *ll, *rf, *rl, *v});
-                    }
-                    sub.format4 = std::move(s4);
-                    break;
-                }
-                case 6: {
-                    Subtable6 s6;
-                    s6.data = body;
-                    s6.header_len = Subtable::HEADER_LEN;
-                    const auto flags = body.read_u32(0);
-                    if (flags.has_value()) s6.long_values = (*flags & 0x1) != 0;
-                    sub.format6 = std::move(s6);
-                    break;
-                }
-                default:
-                    break;
-            }
             out.push_back(std::move(sub));
             at += *length;
         }
@@ -284,19 +257,209 @@ public:
     }
 
 private:
-    static Subtable2::ClassTable read_class_table(const FontData& data, size_t offset) {
-        Subtable2::ClassTable out;
-        const auto first = data.read_u16(offset);
-        const auto count = data.read_u16(offset + 2);
-        if (!first.has_value() || !count.has_value()) return out;
-        out.first_glyph = *first;
-        out.offsets.reserve(*count);
-        for (uint16_t i = 0; i < *count; ++i) {
-            const auto v = data.read_u16(offset + 4 + size_t(i) * 2);
-            if (!v.has_value()) break;
-            out.offsets.push_back(*v);
+    /// Port of `SubtableKind::read_with_args`: the format is the low byte of
+    /// `coverage`, and formats 3 and 5 do not exist.
+    static std::optional<SubtableKind> read_kind(const FontData& body, uint32_t coverage,
+                                                 uint32_t tuple_count) {
+        const uint16_t format = uint16_t(coverage & 0xFF);
+        switch (format) {
+            case 0: {
+                SubtableKind kind;
+                const auto n_pairs = body.read_u32(0);
+                if (!n_pairs.has_value()) return std::nullopt;
+                Subtable0 s0;
+                s0.pairs.reserve(*n_pairs);
+                for (uint32_t p = 0; p < *n_pairs; ++p) {
+                    const size_t o = 16 + size_t(p) * 6;
+                    const auto left = body.read_u16(o);
+                    const auto right = body.read_u16(o + 2);
+                    const auto value = body.read_i16(o + 4);
+                    if (!left.has_value() || !right.has_value() || !value.has_value()) {
+                        return std::nullopt;
+                    }
+                    s0.pairs.push_back(Subtable0Pair{*left, *right, *value});
+                }
+                kind.format0 = std::move(s0);
+                return kind;
+            }
+            case 1: {
+                const auto machine = aat::ExtendedStateTable::read(body);
+                if (!machine.has_value()) return std::nullopt;
+                // The values offset is the u32 right after the 16-byte state
+                // header, relative to the body.
+                const auto values_offset = body.read_u32(aat::ExtendedStateTable::HEADER_LEN);
+                if (!values_offset.has_value()) return std::nullopt;
+                if (body.len() < *values_offset) return std::nullopt;
+                Subtable1 s1;
+                s1.state_table = *machine;
+                // `safe_read_array_to_end`: as many i16 as fit.
+                const size_t n = (body.len() - *values_offset) / 2;
+                s1.values.reserve(n);
+                for (size_t i = 0; i < n; ++i) {
+                    s1.values.push_back(*body.read_i16(*values_offset + i * 2));
+                }
+                SubtableKind kind;
+                kind.format1 = std::move(s1);
+                return kind;
+            }
+            case 2: {
+                // `rowWidth` is skipped as a u32, so the three offsets are at
+                // bytes 4, 8 and 12 of the body. All three are relative to the
+                // subtable start, so the header length comes off first.
+                const auto left_raw = body.read_u32(4);
+                const auto right_raw = body.read_u32(8);
+                const auto array_raw = body.read_u32(12);
+                if (!left_raw.has_value() || !right_raw.has_value() || !array_raw.has_value()) {
+                    return std::nullopt;
+                }
+                const auto rel = [](uint32_t v) -> std::optional<size_t> {
+                    if (v < Subtable::HEADER_LEN) return std::nullopt;
+                    return size_t(v - Subtable::HEADER_LEN);
+                };
+                const auto left_off = rel(*left_raw);
+                const auto right_off = rel(*right_raw);
+                const auto array_off = rel(*array_raw);
+                if (!left_off.has_value() || !right_off.has_value() || !array_off.has_value()) {
+                    return std::nullopt;
+                }
+                const auto left_table = aat::Lookup::read(body, *left_off);
+                const auto right_table = aat::Lookup::read(body, *right_off);
+                if (!left_table.has_value() || !right_table.has_value()) return std::nullopt;
+                if (body.len() < *array_off) return std::nullopt;
+
+                Subtable2 s2;
+                s2.data = body;
+                s2.left_offset_table = *left_table;
+                s2.right_offset_table = *right_table;
+                const size_t n = (body.len() - *array_off) / 2;
+                s2.array.reserve(n);
+                for (size_t i = 0; i < n; ++i) {
+                    s2.array.push_back(*body.read_i16(*array_off + i * 2));
+                }
+                SubtableKind kind;
+                kind.format2 = std::move(s2);
+                return kind;
+            }
+            case 4: {
+                const auto machine = aat::ExtendedStateTable::read(body);
+                if (!machine.has_value()) return std::nullopt;
+                const auto flags = body.read_u32(aat::ExtendedStateTable::HEADER_LEN);
+                if (!flags.has_value()) return std::nullopt;
+                const uint32_t action_type = (*flags & 0xC0000000u) >> 30;
+                const size_t offset = size_t(*flags & 0x00FFFFFFu);
+                if (body.len() < offset) return std::nullopt;
+
+                Subtable4 s4;
+                s4.state_table = *machine;
+                s4.flags = *flags;
+                switch (action_type) {
+                    case 0: {
+                        s4.actions.kind = Subtable4Actions::Kind::ControlPoints;
+                        const size_t n = (body.len() - offset) / 2;
+                        s4.actions.points.reserve(n);
+                        for (size_t i = 0; i < n; ++i) {
+                            s4.actions.points.push_back(*body.read_u16(offset + i * 2));
+                        }
+                        break;
+                    }
+                    case 1: {
+                        s4.actions.kind = Subtable4Actions::Kind::AnchorPoints;
+                        const size_t n = (body.len() - offset) / 2;
+                        s4.actions.points.reserve(n);
+                        for (size_t i = 0; i < n; ++i) {
+                            s4.actions.points.push_back(*body.read_u16(offset + i * 2));
+                        }
+                        break;
+                    }
+                    case 2: {
+                        s4.actions.kind = Subtable4Actions::Kind::ControlPointCoords;
+                        const size_t n = (body.len() - offset) / 2;
+                        s4.actions.coords.reserve(n);
+                        for (size_t i = 0; i < n; ++i) {
+                            s4.actions.coords.push_back(*body.read_i16(offset + i * 2));
+                        }
+                        break;
+                    }
+                    default:
+                        // Upstream reports `MalformedData` for an action type of
+                        // 3, which drops the whole subtable.
+                        return std::nullopt;
+                }
+                SubtableKind kind;
+                kind.format4 = std::move(s4);
+                return kind;
+            }
+            case 6: {
+                // flags, rowCount, columnCount, then three (or four) offsets
+                // relative to the subtable start.
+                const auto flags = body.read_u32(0);
+                if (!flags.has_value()) return std::nullopt;
+                const auto row_count = body.read_u16(4);
+                const auto column_count = body.read_u16(6);
+                const auto row_raw = body.read_u32(8);
+                const auto column_raw = body.read_u32(12);
+                const auto array_raw = body.read_u32(16);
+                if (!row_count.has_value() || !column_count.has_value() ||
+                    !row_raw.has_value() || !column_raw.has_value() || !array_raw.has_value()) {
+                    return std::nullopt;
+                }
+                const auto rel = [](uint32_t v) -> std::optional<size_t> {
+                    if (v < Subtable::HEADER_LEN) return std::nullopt;
+                    return size_t(v - Subtable::HEADER_LEN);
+                };
+                const auto row_off = rel(*row_raw);
+                const auto column_off = rel(*column_raw);
+                const auto array_off = rel(*array_raw);
+                if (!row_off.has_value() || !column_off.has_value() || !array_off.has_value()) {
+                    return std::nullopt;
+                }
+
+                std::optional<std::vector<int16_t>> vector;
+                if (tuple_count != 0) {
+                    const auto vector_raw = body.read_u32(20);
+                    if (!vector_raw.has_value()) return std::nullopt;
+                    const auto vector_off = rel(*vector_raw);
+                    if (!vector_off.has_value() || body.len() < *vector_off) return std::nullopt;
+                    std::vector<int16_t> values;
+                    const size_t n = (body.len() - *vector_off) / 2;
+                    values.reserve(n);
+                    for (size_t i = 0; i < n; ++i) {
+                        values.push_back(*body.read_i16(*vector_off + i * 2));
+                    }
+                    vector = std::move(values);
+                }
+
+                const auto rows = aat::Lookup::read(body, *row_off);
+                const auto columns = aat::Lookup::read(body, *column_off);
+                if (!rows.has_value() || !columns.has_value()) return std::nullopt;
+                if (body.len() < *array_off) return std::nullopt;
+
+                Subtable6 s6;
+                s6.data = body;
+                s6.long_values = (*flags & 1) != 0;
+                s6.rows = *rows;
+                s6.columns = *columns;
+                s6.kerning_vector = std::move(vector);
+                if (s6.long_values) {
+                    const size_t n = (body.len() - *array_off) / 4;
+                    s6.long_array.reserve(n);
+                    for (size_t i = 0; i < n; ++i) {
+                        s6.long_array.push_back(*body.read_i32(*array_off + i * 4));
+                    }
+                } else {
+                    const size_t n = (body.len() - *array_off) / 2;
+                    s6.short_array.reserve(n);
+                    for (size_t i = 0; i < n; ++i) {
+                        s6.short_array.push_back(*body.read_i16(*array_off + i * 2));
+                    }
+                }
+                SubtableKind kind;
+                kind.format6 = std::move(s6);
+                return kind;
+            }
+            default:
+                return std::nullopt;
         }
-        return out;
     }
 
     FontData data_;

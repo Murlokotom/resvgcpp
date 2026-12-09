@@ -177,10 +177,9 @@ ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
     const bool has_gpos = !disable_gpos && layout.ot != nullptr && layout.ot->gpos() != nullptr;
     bool apply_gpos = has_gpos;
 
-    // Port of the `kern`/`kerx` decision. `kerx` is not ported yet, so `has_kerx`
-    // is false and the upstream precedence (GPOS over kerx over kern) collapses
-    // to "GPOS, else kern".
-    const bool has_kerx = layout.aat != nullptr && layout.aat->kerx().has_value();
+    // Port of the `kern`/`kerx` decision: GPOS wins when both it and GSUB are
+    // present, else `kerx`, else `kern`.
+    const bool has_kerx = layout.aat != nullptr && layout.aat->kerx_table() != nullptr;
     bool apply_kerx = false;
 
     // Prefer GPOS over kerx when GSUB is present too; see upstream's comment.
