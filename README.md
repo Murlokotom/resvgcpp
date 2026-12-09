@@ -84,11 +84,11 @@ and needs no shaping library, which is what a consumer embedding resvgcpp on a
 platform without HarfBuzz wants.
 
 `PORTED` is complete: GSUB, GPOS, normalisation, the fallback positioner and
-every shaper (Hebrew, Hangul, Thai, Arabic, Indic) are ported, and the ported
-backend renders the same 1679-document corpus pixel-identically at tolerance 0
-as the HarfBuzz one. The USE, Khmer and Myanmar shapers are not ported and fall
-back to the default shaper, which no corpus font reaches; `MODULES.md` has the
-details.
+every shaper the crate has - Hebrew, Hangul, Thai, Arabic, Indic, USE, Khmer and
+Myanmar, plus the Arabic fallback shaper for legacy fonts. The ported backend
+renders the same 1679-document corpus pixel-identically at tolerance 0 as the
+HarfBuzz one. The corpus selects only some of those shapers, so the rest are
+verified by the crate comparison rather than by pixels; `MODULES.md` says which.
 
 ### Library type
 
