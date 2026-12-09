@@ -192,12 +192,218 @@ private:
     uint16_t format_ = 0;
 };
 
-/// Port of `StateEntry`: one row of a state table.
+/// Port of `StateEntry`: one cell of a state table.
 struct StateEntry {
-    uint16_t new_state = 0;
+    /// Index of the next state.
+    ///
+    /// Signed because legacy (`kern`/`mort`) tables number the rows before the
+    /// initial state negatively (Apple's pre-initial-state layout); extended
+    /// tables only ever resolve to non-negative indices.
+    int32_t new_state = 0;
+    /// Flag values, table specific.
     uint16_t flags = 0;
-    /// The entry's payload (the index into a per-class table, or a value).
-    std::vector<uint16_t> value;
+    /// The payload (`mark_index`/`current_index` for contextual tables, the
+    /// insert indices for insertion tables, or nothing).
+    uint16_t payload_mark = 0;
+    uint16_t payload_current = 0;
+    /// True when the table carries a two-word payload.
+    bool has_payload = false;
+};
+
+/// Port of `ExtendedStateTable`: the `morx`/`kerx` form, with 32-bit offsets.
+///
+/// The state array is indexed by `state * n_classes + class` and holds an entry
+/// index; the entry table holds `StateEntry` records. `class()` maps a glyph to
+/// its class through a `Lookup` table.
+class ExtendedStateTable {
+public:
+    /// Port of `ExtendedStateTable::HEADER_LEN`: four u32 fields.
+    static constexpr size_t HEADER_LEN = 16;
+
+    /// Port of `ExtendedStateTable::read`.
+    static std::optional<ExtendedStateTable> read(const FontData& data) {
+        if (data.len() < HEADER_LEN) return std::nullopt;
+        const auto n_classes = data.read_u32(0);
+        const auto class_off = data.read_u32(4);
+        const auto state_off = data.read_u32(8);
+        const auto entry_off = data.read_u32(12);
+        if (!n_classes.has_value() || !class_off.has_value() || !state_off.has_value() ||
+            !entry_off.has_value()) {
+            return std::nullopt;
+        }
+        ExtendedStateTable out;
+        out.data_ = data;
+        out.n_classes_ = *n_classes;
+        out.class_offset_ = *class_off;
+        out.state_offset_ = *state_off;
+        out.entry_offset_ = *entry_off;
+        const auto class_table = Lookup::read(data, *class_off);
+        if (!class_table.has_value()) return std::nullopt;
+        out.class_table_ = *class_table;
+        return out;
+    }
+
+    [[nodiscard]] size_t n_classes() const { return n_classes_; }
+
+    /// Port of `ExtendedStateTable::class`: a glyph's class, with the deleted
+    /// glyph handled before the lookup as upstream does.
+    std::optional<uint16_t> class_of(uint32_t glyph) const {
+        if (glyph > 0xFFFF) return std::nullopt;
+        if (glyph == 0xFFFF) return 0x1FE;  // class::DELETED_GLYPH
+        return class_table_.value_u16(uint16_t(glyph));
+    }
+
+    /// Port of `ExtendedStateTable::entry`.
+    std::optional<StateEntry> entry(int32_t state, uint16_t klass) const {
+        size_t cls = klass;
+        if (cls >= n_classes_) cls = 0x1FF;  // class::OUT_OF_BOUNDS
+        if (state < 0) return std::nullopt;
+
+        const size_t state_ix = size_t(state) * n_classes_ + cls;
+        const auto entry_ix = data_.read_u16(state_offset_ + state_ix * 2);
+        if (!entry_ix.has_value()) return std::nullopt;
+
+        const size_t at = entry_offset_ + size_t(*entry_ix) * state_entry_size();
+        return read_entry(at);
+    }
+
+    /// Port of `StateEntry::RAW_BYTE_LEN`: newState, flags, then the payload.
+    ///
+    /// `morx`/`kerx` carry two u16 payload words for the contextual and
+    /// insertion types; the port always reads two when the table has room,
+    /// which is what the type-dependent length amounts to.
+    [[nodiscard]] size_t state_entry_size() const { return 8; }
+
+private:
+    /// Port of `StateEntry::read_with_args`.
+    std::optional<StateEntry> read_entry(size_t at) const {
+        const auto new_state = data_.read_u16(at);
+        const auto flags = data_.read_u16(at + 2);
+        if (!new_state.has_value() || !flags.has_value()) return std::nullopt;
+        StateEntry out;
+        out.new_state = int32_t(*new_state);
+        out.flags = *flags;
+        if (const auto mark = data_.read_u16(at + 4); mark.has_value()) {
+            out.payload_mark = *mark;
+            out.has_payload = true;
+        }
+        if (const auto current = data_.read_u16(at + 6); current.has_value()) {
+            out.payload_current = *current;
+        }
+        return out;
+    }
+
+    FontData data_;
+    uint32_t n_classes_ = 0;
+    uint32_t class_offset_ = 0;
+    uint32_t state_offset_ = 0;
+    uint32_t entry_offset_ = 0;
+    Lookup class_table_;
+};
+
+/// Port of `StateTable`: the legacy (`kern`/`mort`) form.
+///
+/// The header is a state count plus three *byte offsets* into the table, and
+/// the rows are laid out as `class_count` can vary per row, so an entry's
+/// position is the byte offset stored in the state row.
+class StateTable {
+public:
+    /// Port of `StateTable::HEADER_LEN`: n_classes(u16), then three u16 offsets.
+    static constexpr size_t HEADER_LEN = 8;
+
+    /// Port of `StateTable::read`.
+    static std::optional<StateTable> read(const FontData& data) {
+        if (data.len() < HEADER_LEN) return std::nullopt;
+        StateTable out;
+        out.data_ = data;
+        out.n_classes_ = data.read_u16(0).value_or(0);
+        out.class_offset_ = data.read_u16(2).value_or(0);
+        out.state_offset_ = data.read_u16(4).value_or(0);
+        out.entry_offset_ = data.read_u16(6).value_or(0);
+        return out;
+    }
+
+    [[nodiscard]] size_t n_classes() const { return n_classes_; }
+
+    /// Port of `LegacyStateTableParts::class`.
+    std::optional<uint16_t> class_of(uint32_t glyph) const {
+        if (glyph > 0xFFFF) return std::nullopt;
+        if (glyph == 0xFFFF) return 0x1FE;
+        const auto v = data_.read_u8(class_offset_ + size_t(glyph));
+        return v.has_value() ? std::optional<uint16_t>(uint16_t(*v)) : std::nullopt;
+    }
+
+    /// Port of the legacy `StateTable::entry`.
+    ///
+    /// Two things differ from the extended form, and both matter:
+    ///  * the class argument is a `u8` (legacy class tables are byte-sized),
+    ///  * `newState` in the entry is a byte offset into the *state array*, not
+    ///    a state index, so it is converted by `(newState - stateArrayOffset) /
+    ///    nClasses`.
+    ///
+    /// Negative states are legal: the rows before `state_array_offset` hold
+    /// Apple's pre-initial states, so a negative state reads those bytes.
+    std::optional<StateEntry> entry(int32_t state, uint8_t klass) const {
+        size_t cls = klass;
+        if (cls >= n_classes_) cls = 0x1FF;  // class::OUT_OF_BOUNDS
+
+        int64_t entry_ix = 0;
+        if (state >= 0) {
+            // One byte per cell, as upstream's `state_array: &'a [u8]`.
+            const auto v = data_.read_u8(state_offset_ + size_t(state) * n_classes_ + cls);
+            if (!v.has_value()) return std::nullopt;
+            entry_ix = *v;
+        } else {
+            // The row lives before the array: index from the table base.
+            const int64_t cell = int64_t(state_offset_) + int64_t(state) * int64_t(n_classes_) +
+                                 int64_t(cls);
+            if (cell < 0 || uint64_t(cell) >= data_.len()) return std::nullopt;
+            const auto bytes = data_.bytes();
+            entry_ix = bytes[size_t(cell)];
+        }
+
+        // The cell already holds a *byte* offset into the entry table (upstream
+        // multiplies by `RAW_BYTE_LEN` only for the extended form, where the
+        // state array stores an entry index). Ending exactly at the table end
+        // is legal, hence `>` rather than `>=`.
+        if (entry_ix < 0 || entry_ix > int64_t(data_.len()) - int64_t(entry_offset_)) {
+            return std::nullopt;
+        }
+        auto entry = read_entry(entry_offset_ + size_t(entry_ix));
+        if (!entry.has_value()) return std::nullopt;
+
+        // Convert the byte offset into a state index: `(newState - offset) /
+        // nClasses`, matching upstream (the state array is byte-indexed, so the
+        // per-state stride is `nClasses` bytes).
+        const int32_t offset = int32_t(state_offset_);
+        const int32_t diff = entry->new_state - offset;
+        entry->new_state = diff / int32_t(n_classes_);
+        return entry;
+    }
+
+    /// Port of `StateEntry::RAW_BYTE_LEN` for the legacy form: newState + flags.
+    [[nodiscard]] size_t state_entry_size() const { return 4; }
+
+private:
+    /// Port of `StateEntry::read_with_args`, the legacy shape: the on-disk
+    /// `newState` is an unsigned byte offset, so it starts positive here and is
+    /// rebased by the caller.
+    std::optional<StateEntry> read_entry(size_t at) const {
+        const auto new_state = data_.read_u16(at);
+        const auto flags = data_.read_u16(at + 2);
+        if (!new_state.has_value() || !flags.has_value()) return std::nullopt;
+        StateEntry out;
+        out.new_state = int32_t(*new_state);
+        out.flags = *flags;
+        return out;
+    }
+
+private:
+    FontData data_;
+    uint16_t n_classes_ = 0;
+    uint16_t class_offset_ = 0;
+    uint16_t state_offset_ = 0;
+    uint16_t entry_offset_ = 0;
 };
 
 } // namespace read_fonts::tables::aat
