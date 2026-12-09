@@ -60,7 +60,9 @@ for name, _ in consts:
     if name in seen:
         continue
     seen.add(name)
-    lines.append(f"inline constexpr uint8_t {name} = {resolve(name)};")
+    value = resolve(name)
+    cty = "uint16_t" if int(value, 0) > 0xFF else "uint8_t"
+    lines.append(f"inline constexpr {cty} {name} = {value};")
 
 lines += [
     "",

@@ -24,6 +24,7 @@
 #include "buffer_glyph.hpp"
 #include "scratch_flags.hpp"
 #include "set_digest.hpp"
+#include "u32_set.hpp"
 #include "direction.hpp"
 #include "language.hpp"
 #include "ot/map.hpp"
@@ -167,6 +168,16 @@ public:
     /// lookups use to skip work. `shape()` fills it in before GSUB.
     SetDigest digest;
 
+    /// Port of `glyph_set`: the glyphs the buffer holds, for the AAT
+    /// "can this subtable touch this buffer" test.
+    U32Set glyph_set;
+
+    /// Port of `update_glyph_set`.
+    void update_glyph_set() {
+        glyph_set = U32Set();
+        for (size_t i = 0; i < len_ && i < info_.size(); ++i) glyph_set.insert(info_[i].glyph_id);
+    }
+
     /// Port of `update_digest`.
     void update_digest() {
         digest = SetDigest();
@@ -285,6 +296,8 @@ public:
     [[nodiscard]] const std::vector<GlyphInfo>& out_info() const;
     /// Port of `prev`: the last written output glyph.
     [[nodiscard]] std::optional<GlyphInfo> prev() const;
+    /// Port of `prev_mut()`.
+    [[nodiscard]] GlyphInfo* prev_mut();
     /// Port of `cur(i)`: the glyph at `idx_ + i`.
     [[nodiscard]] const GlyphInfo* cur(size_t i) const;
     /// Port of `cur_mut(i)`.

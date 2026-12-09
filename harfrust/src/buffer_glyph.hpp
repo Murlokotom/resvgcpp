@@ -467,6 +467,10 @@ struct GlyphInfo {
     [[nodiscard]] bool substituted() const {
         return (glyph_props & glyph_props::SUBSTITUTED) != 0;
     }
+    /// Port of `AAT_DELETED`: a flag glyph flags word marking a removed glyph.
+    [[nodiscard]] bool aat_deleted() const { return (glyph_props & 0x0800) != 0; }
+    void set_aat_deleted() { glyph_props |= 0x0800; }
+
     /// Port of `clear_substituted`.
     void clear_substituted() {
         glyph_props &= uint16_t(~uint16_t(glyph_props::SUBSTITUTED));

@@ -967,5 +967,11 @@ uint8_t Buffer::allocate_lig_id() {
     return lig_id;
 }
 
-} // namespace harfrust
+GlyphInfo* Buffer::prev_mut() {
+    if (out_len_ == 0) return nullptr;
+    auto& out = out_info_mut();
+    if (out_len_ - 1 >= out.size()) return nullptr;
+    return &out[out_len_ - 1];
+}
 
+} // namespace harfrust

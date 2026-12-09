@@ -304,7 +304,7 @@ inline constexpr uint8_t FEATURE_SELECTOR_HALF_WIDTH_CJK_ROMAN = 0;
 inline constexpr uint8_t FEATURE_SELECTOR_PROPORTIONAL_CJK_ROMAN = 1;
 inline constexpr uint8_t FEATURE_SELECTOR_DEFAULT_CJK_ROMAN = 2;
 inline constexpr uint8_t FEATURE_SELECTOR_FULL_WIDTH_CJK_ROMAN = 3;
-inline constexpr uint8_t DELETED_CLASS_VALUE = 0xFFFF;
+inline constexpr uint16_t DELETED_CLASS_VALUE = 0xFFFF;
 
 /// Port of `FeatureMapping`.
 struct FeatureMapping {
