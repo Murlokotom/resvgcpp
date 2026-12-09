@@ -3,7 +3,6 @@
 #include "shape.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstdlib>
 
 #include "aat/kern.hpp"

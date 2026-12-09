@@ -270,8 +270,12 @@ void machine_kern(const LayoutData& layout, Scale scale, Buffer& buffer, ot::Mas
     size_t i = 0;
     ot::SkippingIterator iter(ctx, false, ot::MatchFn{});
 
+    // `i` and `j` are absolute indices into the glyph array, as upstream's
+    // `info.get(i)` is; `cur()` would offset them by the cursor, which GSUB
+    // leaves at the run's end.
+    const auto* infos = &buf.glyph_infos();
     while (i < buf.len()) {
-        const auto info_i = buf.cur(i);
+        const auto info_i = i < infos->size() ? &(*infos)[i] : nullptr;
         if (info_i == nullptr || (info_i->mask & kern_mask) == 0) {
             ++i;
             continue;
@@ -280,7 +284,8 @@ void machine_kern(const LayoutData& layout, Scale scale, Buffer& buffer, ot::Mas
         // With IgnoreMarks and no match function, an enabled ordinary glyph is
         // an immediate match; let the iterator handle everything else.
         const size_t next = i + 1;
-        const auto info_next = next < buf.len() ? buf.cur(next) : nullptr;
+        const auto info_next =
+            next < buf.len() && next < infos->size() ? &(*infos)[next] : nullptr;
         size_t j = 0;
         if (info_next != nullptr && (info_next->mask & kern_mask) != 0 && !info_next->is_mark() &&
             !info_next->is_default_ignorable()) {
@@ -295,8 +300,8 @@ void machine_kern(const LayoutData& layout, Scale scale, Buffer& buffer, ot::Mas
             j = iter.index();
         }
 
-        const auto* first = buf.cur(i);
-        const auto* second = buf.cur(j);
+        const auto* first = i < infos->size() ? &(*infos)[i] : nullptr;
+        const auto* second = j < infos->size() ? &(*infos)[j] : nullptr;
         if (first == nullptr || second == nullptr) {
             i = j;
             continue;
