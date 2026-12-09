@@ -196,36 +196,31 @@ Source: crate `harfrust` 0.16.1.
   ran). `apply_stch` has a test driven from a synthetic buffer, because no corpus
   font has the feature.
 
-  What is *not* identical to upstream is the corpus, not the code: no corpus font
-  selects USE, Khmer, Myanmar or the fallback, so those paths are verified by
-  construction and by the crate comparison, not by pixels. `PORTING_STATUS.md`
-  says so per module.
+  What remains outside the port is the corpus, not the code: some shaper paths
+  are verified by construction and by the crate comparison rather than by
+  pixels, because no corpus font selects them. `PORTING_STATUS.md` says so per
+  module.
 
-  **Not ported**, and this is a real gap rather than a corpus limitation:
+  **No AAT table, subtable kind or shaper clone is unported.** The whole second
+  shaping engine is here: the read-fonts tables (`tables/{aat,ltag,feat,ankr,
+  trak,kern,kerx,morx,mort}.hpp`), the shared context and safe-to-break
+  accelerators (`aat/common`), the feature map (`aat/map`, `aat/morx`'s
+  `compile_flags`), the `morx` engine with all five subtable kinds, `mort` on the
+  legacy state table, `kerx` with all five of its formats, `kern` with all four,
+  and `trak`. `apply_morx`/`apply_kerx`/`apply_kern`/`apply_trak` are real
+  planner decisions and run from the shaping pipeline in the same order upstream
+  uses, and `DUMBER_SHAPER` is selected when an AAT table runs with a
+  non-default shaper, as upstream does (HarfBuzz issue 1528).
 
-  * **AAT** (`aat/{common,kern,kerx,layout,map,mod,morx,trak}.rs`, ~7,200 lines).
-    The second shaping engine (`morx`/`kerx`/`kern`/`trak`), used by Apple system
-    fonts. **Ported**: the read-fonts tables (`tables/{aat,ltag,feat,ankr,trak,
-    kern,kerx,morx,mort}.hpp`), the shared context and safe-to-break accelerators
-    (`aat/common`), the feature map (`aat/map`, `aat/morx`'s `compile_flags`), the
-    `morx` engine with all five subtable kinds, `kerx` with all five of its
-    formats, `kern` with all four, and `trak`. `apply_morx`/`apply_kerx`/
-    `apply_kern`/`apply_trak` are real planner decisions and run from the shaping
-    pipeline in the same order upstream uses.
-    `mort` (the pre-`morx` engine) is ported too, on the legacy state table, so a
-    font whose only shaping is `mort` now substitutes as the reference does.
-    `DUMBER_SHAPER` is selected when an AAT table runs with a non-default shaper,
-    as upstream does (HarfBuzz issue 1528). **No AAT table or shaper clone is
-    unported.**
-    **Verification**: the tables against `harfrust_aat_tables_test`, and each
-    engine against a hand-built table in `harfrust_{morx,kerx,kern,trak}_test`,
-    because no corpus font carries a single AAT table. The engine is therefore
-    *unit-verified*, not corpus-verified.
-  * **`ot/shaper/arabic_pua.rs`**: `nominal_glyph` remaps codepoints through a PUA
-    table for legacy Windows symbol fonts (OS/2 page `0xB200`/`0xB300`). The port
-    maps them directly, so such a font resolves glyphs differently.
-  * **`tag_reverse.rs`** and the `LanguageTags`/`ScriptTags` public types: the
-    reverse OT-language-tag table. Absent from the port's public surface.
+  **Verification**: the tables against `harfrust_aat_tables_test`, each engine
+  against a hand-built table in `harfrust_{morx,mort,kerx,kern,trak}_test`, and
+  the whole AAT path against the crate over five AAT-carrying fonts
+  (`test/svg/aat-corpus.json`, 5/5 byte-identical).
+
+  `ot/shaper/arabic_pua.rs` is ported too: `nominal_glyph` remaps codepoints
+  through the PUA table for legacy Windows symbol fonts (OS/2 page
+  `0xB200`/`0xB300`). `tag_reverse.rs` and the `LanguageTags`/`ScriptTags` reverse
+  tag table are present in `language.cpp`.
 
 **Two CMake targets** because both backends define the same `harfrust::`
 symbols (that is the point of a drop-in backend) and cannot share a library:

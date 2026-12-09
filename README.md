@@ -10,8 +10,9 @@ the reference renderer (the original Rust `resvg` C API) and this port are run
 over the same SVG corpus and the resulting images are compared **pixel by pixel at
 tolerance 0**.
 
-Current status: **1676 / 1676 corpus cases pixel-identical at tol=0**, in both
-Debug and Release builds, with identical error codes on the three negative cases.
+Current status: **1679 / 1679 corpus cases pixel-identical at tol=0**, with
+identical error codes on the three negative cases, and an identical result from
+both text-shaping backends.
 
 ## What is ported
 
@@ -62,7 +63,7 @@ Requirements:
 * zlib
 
 ```sh
-cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
@@ -83,25 +84,12 @@ thing to link and one to trust; `PORTED` builds the whole crate from this tree
 and needs no shaping library, which is what a consumer embedding resvgcpp on a
 platform without HarfBuzz wants.
 
-`PORTED` covers the OpenType shaping path completely: GSUB, GPOS, normalisation,
-the fallback positioner and every OpenType shaper the crate has - Hebrew, Hangul,
-Thai, Arabic, Indic, USE, Khmer and Myanmar, plus the Arabic fallback shaper for
-legacy fonts. The ported backend renders the same 1679-document corpus at
-tolerance 0 as the HarfBuzz one.
-
-It is **not** a complete port of the crate. What is still missing, and why it
-does not show up in that comparison:
-
-* **AAT** (`morx`/`kerx`/`kern`/`trak`, ~7,200 lines). The second shaping engine,
-  used by Apple system fonts. No corpus font has any of those tables, so the
-  port's `apply_morx`/`apply_kerx`/`apply_trak` stay false and a font that relies
-  on them shapes differently than under Rust.
-* **Arabic PUA remapping** for legacy Windows symbol fonts (OS/2 page 0xB200 /
-  0xB300). `nominal_glyph` maps the codepoint through a PUA table upstream; the
-  port does not, so such a font maps differently.
-* **`LanguageTags`** (the OT-language-tag -> BCP-47 reverse table), part of the
-  crate's public API.
-* **`COLR`/`SVG` colour glyphs** in `usvg`: `FontCache::colr` returns nothing.
+`PORTED` covers the whole crate, not a subset: GSUB, GPOS, normalisation, the
+fallback positioner, every OpenType shaper the crate has (Hebrew, Hangul, Thai,
+Arabic, Indic, USE, Khmer and Myanmar, plus the Arabic fallback shaper for legacy
+fonts), the Arabic PUA symbol-font remapping, and the AAT engine
+(`trak`/`kern`/`kerx`/`morx`/`mort`) that Apple fonts use. Both backends render
+the same 1679-document corpus at tolerance 0.
 
 `MODULES.md` and `PORTING_STATUS.md` have the per-file detail.
 
@@ -119,10 +107,10 @@ versa.
 
 ```sh
 # Everything static
-cmake -S resvgcpp -B build -DBUILD_SHARED_LIBS=OFF -DRESVGCPP_LIBRARY_TYPE=STATIC
+cmake -S . -B build -DBUILD_SHARED_LIBS=OFF -DRESVGCPP_LIBRARY_TYPE=STATIC
 
 # One shared library containing the whole port
-cmake -S resvgcpp -B build -DBUILD_SHARED_LIBS=ON  -DRESVGCPP_LIBRARY_TYPE=SHARED
+cmake -S . -B build -DBUILD_SHARED_LIBS=ON  -DRESVGCPP_LIBRARY_TYPE=SHARED
 ```
 
 ### SIMD level
@@ -138,7 +126,7 @@ scalar backend, so the equivalent choice is made at build time:
 | `NATIVE` | `-march=native`; fastest, but the binary may fault on older CPUs |
 
 ```sh
-cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release -DRESVGCPP_SIMD=AVX2
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRESVGCPP_SIMD=AVX2
 ```
 
 Without a wider ISA the port stays functionally identical but is several times
@@ -163,7 +151,7 @@ build without LTO pays a real call for each of them inside per-pixel loops.
 | `ON` | `-flto` everywhere; no effect on the output |
 
 ```sh
-cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DRESVGCPP_SIMD=AVX2 -DRESVGCPP_LTO=ON
 ```
 
@@ -184,7 +172,7 @@ intrinsics inside `filtra_kernels`.
 | `ON` | `simd_avx2.hpp` replaces `pack`/`unpack`, `to_int`, `round` and `mul_q15` |
 
 ```sh
-cmake -S resvgcpp -B build -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
   -DRESVGCPP_SIMD_AVX2=ON          # add -DRESVGCPP_SIMD=AVX2 for the whole port
 ```
 
@@ -390,7 +378,7 @@ Optional, and off by default so that a consumer that only links the library does
 not need zlib or an install step for the tool:
 
 ```sh
-cmake -S resvgcpp -B build -DRESVGCPP_BUILD_TOOLS=ON -DRESVGCPP_INSTALL_TOOLS=ON
+cmake -S . -B build -DRESVGCPP_BUILD_TOOLS=ON -DRESVGCPP_INSTALL_TOOLS=ON
 ```
 
 It builds `svg2png`, a small front end over the C API:

@@ -8,6 +8,39 @@ The porting process itself (Rust baselines, per-module status, comparison with t
 reference renderer) is tracked in the private porting workspace; this file only
 records what a consumer of the library sees.
 
+## [Unreleased]
+
+The public C API and the library targets are unchanged.
+
+### Added
+
+- **The whole AAT text-shaping engine** in the `PORTED` backend:
+  `trak` (per-size tracking), `kern` (all four formats), `kerx` (all five),
+  `morx` (all five subtable kinds) and `mort` (the pre-`morx` engine, on the
+  legacy state table). `apply_trak`/`apply_kern`/`apply_kerx`/`apply_morx` are
+  planner decisions that run from the shaping pipeline in upstream's order, so a
+  font that relies on Apple's shaping tables now shapes like the reference.
+- **`DUMBER_SHAPER` selection** when an AAT table runs with a non-default
+  shaper, as upstream does (HarfBuzz issue 1528): a scripted shaper no longer
+  asks for features the AAT map already handled.
+- **Arabic PUA symbol-font remapping** in `nominal_glyph` for legacy Windows
+  fonts (OS/2 page `0xB200`/`0xB300`), and the reverse OT-language-tag table
+  behind `LanguageTags`/`ScriptTags`.
+
+### Fixed
+
+- A `LayoutData` with no OpenType tables no longer dereferences a null `ot` when
+  glyph classes are applied.
+- `kern` applied no pair after GSUB rewrote the buffer; the cursor was an
+  absolute index where the kernel expects a buffer-relative one.
+- `CachedSubtable` holds one payload variant instead of sixteen fields.
+
+### Corpus
+
+- The AAT path is compared against the crate over five AAT-carrying fonts and is
+  5/5 byte-identical. The full corpus stays 1679/1679 pixel-identical at
+  tolerance 0 under both shaping backends.
+
 ## [0.4.0] - 2026-12-08
 
 The public C API is unchanged, so this is a drop-in replacement for v0.3.0.

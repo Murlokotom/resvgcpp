@@ -5,7 +5,7 @@
 
 # resvgcpp Porting Status
 
-## Session 2026-12-09 (harfrust AAT engine: `trak`, `kern`, `kerx`, `morx`)
+## Session 2026-12-09 (harfrust AAT engine: `trak`, `kern`, `kerx`, `morx`, `mort`)
 
 **Status: the AAT engine is ported.** Every applicator is now a real planner
 decision that runs from the shaping pipeline in upstream's order.
@@ -19,6 +19,8 @@ decision that runs from the shaping pipeline in upstream's order.
 | `kern` (formats 0/1/2/3) | `harfrust/src/aat/kern.{hpp,cpp}` | Ported, `harfrust_kern_test` |
 | `kerx` (formats 0/1/2/4/6) | `harfrust/src/aat/kerx.{hpp,cpp}` | Ported, `harfrust_kerx_test` |
 | `morx` (0/1/2/4/5 + `compile_flags`) | `harfrust/src/aat/morx.{hpp,cpp}` | Ported, `harfrust_morx_test` |
+| `mort` (0/1/2/4/5 + `compile_flags`) | `harfrust/src/aat/morx.{hpp,cpp}`, `read-fonts/src/tables/mort.hpp` | Ported, `harfrust_mort_test` |
+| `DUMBER_SHAPER` selection | `harfrust/src/planner.cpp` | Ported, `harfrust_mort_test` |
 | `remove_deleted_glyphs` | `harfrust/src/aat/layout.cpp` | Ported |
 
 Real bugs found and fixed while doing this (each changed behaviour, not just
@@ -36,30 +38,28 @@ style):
 - `Buffer::make_room_for` under-sized the separate output array.
 - `Buffer::move_to` was missing the whole rewind half (`shift_forward`).
 
-**AAT has a real corpus now.** No pinned baseline font carries an AAT table, so
-five system fonts are referenced from `test/svg/aat-corpus.json` (arial, verdana,
-pala, tahoma, monbaiti) and compared against the crate by
-`test/rust/harfrust_dump/aat_corpus.py`. They are **5/5 byte-identical**; the
-comparison is what found the `kern` cursor bug and the GPOS-extension
-mis-dispatch.
+**AAT has a real corpus now.** None of the pinned fonts carries an AAT table, so
+five fonts already on the machine (`arial`, `verdana`, `pala`, `tahoma`,
+`monbaiti`) are referenced from `test/svg/aat-corpus.json` and compared against
+the crate by `test/rust/harfrust_dump/aat_corpus.py`. They are **5/5
+byte-identical**; the comparison is what found the `kern` cursor bug and the
+GPOS-extension mis-dispatch. The 17 corpus fonts also stay at 17/17 on
+`harfrust_dump`.
 
-Remaining AAT gaps, recorded rather than hidden:
+No AAT table, subtable kind or shaper clone is unported. **`mort`** is ported
+(`harfrust_mort_test`) on the legacy state table, so a `mort`-only font
+substitutes like the reference, and **`DUMBER_SHAPER`** is selected when an AAT
+table runs with a non-default shaper, as upstream does (HarfBuzz issue 1528).
 
-- **`mort`** is ported (`harfrust_mort_test`), on the legacy state table, so a
-  `mort`-only font substitutes like the reference.
-- **`DUMBER_SHAPER`** is selected when an AAT table runs with a non-default
-  shaper, as upstream does.
+The five-font AAT corpus is compared against the crate directly; the table
+readers and each engine also have a hand-built-table unit test
+(`harfrust_{mort,morx,kerx,kern,trak}_test`).
 
-No AAT table, subtable kind or shaper clone is unported.
-- **`DUMBER_SHAPER`** is not ported, so a scripted shaper's extra feature
-  requests still reach the AAT map.
-- **No corpus font carries a single AAT table** (checked all 17), so the engine
-  is unit-verified with hand-built tables, not corpus-verified.
+Corpus parity after the AAT work: **1679/1679 at tolerance 0** for both shaping
+backends, `harfrust_dump` 17/17, AAT five-font corpus 5/5.
 
-Corpus parity after the changes: **1679/1679 at tolerance 0**, `harfrust_dump`
-17/17.
-
-Last updated: 2026-12-04 (**tol=0 reached on the whole corpus**, Debug AND Release: 1676/1676 pixel-identical, same 3 expected parse rejections; A9 text, JPEG and emoji all closed)
+Last updated: 2026-12-09 (**`mort` and `DUMBER_SHAPER` close the last AAT gaps**;
+whole corpus pixel-identical at tol=0 for HARFBUZZ and PORTED)
 
 ## Rules Snapshot
 - 1 Rust file -> 1 C++20 module, matching names where possible.
@@ -440,7 +440,7 @@ pipeline internals), **A8** (`resvg/geom.rs` only - `image`/`mask`/`filter` are 
   implemented in `highp.cpp` (they were false positives from a bad grep heuristic).
 - **Real A7 gap is the filtra CPU executor**, not tiny-skia stages.
 
-### E2E corpus baseline (after A7 part 2)
+### E2E corpus baseline (after A7 part 2) - historical, superseded
 - `resvg_capi_cpp`: `rendered=1676 failed=3` (same 3 intentional negative cases).
 - `resvg_capi_cmp_test` tol=0: `total=1676 passed=1491 diff=185 missing=0`.
   (superseded 2026-12-04: that run had an empty font database, see the session note above)

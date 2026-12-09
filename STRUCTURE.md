@@ -9,7 +9,6 @@ resvgcpp/
     resvgcppConfig.cmake.in CMake package config template (find_package support)
   README.md                 overview and usage
   AGENTS.md                 (at the repo root) porting and maintenance rules
-  DOCS/                     this documentation set
   MODULES.md                per-crate reference
 
   tiny-skia-path/           one directory per ported Rust crate
