@@ -16,6 +16,7 @@
 #include "font.hpp"
 #include "font_data.hpp"
 #include "model/glyph_metrics.hpp"
+#include "aat/mod.hpp"
 #include "ot/data.hpp"
 #include "scale.hpp"
 #include "tables/cmap.hpp"
@@ -41,7 +42,12 @@ namespace harfrust {
 /// GSUB/GPOS pass converts at its one entry point.
 struct LayoutData {
     const ot::OtData* ot = nullptr;
+    /// Port of `LayoutData::aat`: the AAT tables, or the empty set.
+    const aat::AatData* aat = nullptr;
     uint16_t units_per_em = 1000;
+    /// Port of `LayoutData::apply_trak`: whether the `trak` table applies at the
+    /// requested point size. Always false in the port until `trak` is applied.
+    bool apply_trak = false;
 };
 
 /// Port of `ShaperFont`, restricted to the queries the shapers make.
@@ -115,7 +121,9 @@ public:
     ///
     /// The returned view points at this font, so it must not outlive it.
     [[nodiscard]] LayoutData layout() const {
-        return LayoutData{ot_.has_value() ? &*ot_ : nullptr, units_per_em_};
+        return LayoutData{ot_.has_value() ? &*ot_ : nullptr,
+                          aat_cache_.has_value() ? &aat_data_ : &aat::EMPTY_AAT_DATA,
+                          units_per_em_, apply_trak_};
     }
 
 private:
@@ -134,6 +142,12 @@ private:
     /// one, and the OS/2 table whose `fs_selection` names the page.
     bool symbol_charmap_ = false;
     std::optional<read_fonts::tables::os2::Os2> os2_;
+    /// Port of `ShaperFont::aat`: the AAT tables, built when the font has any.
+    std::optional<aat::AatCache> aat_cache_;
+    /// The view handed out by `layout()`; storage for `aat_cache_`.
+    aat::AatData aat_data_;
+    /// Port of `ShaperFont::apply_trak`.
+    bool apply_trak_ = false;
     uint16_t units_per_em_ = 1000;
 
     /// Port of `symbol_font_page`: the OS/2 `fsSelection` high byte, but only

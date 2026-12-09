@@ -61,27 +61,32 @@ inline const AatTables EMPTY_AAT_TABLES{};
 /// of its accelerators).
 class AatData {
 public:
-    explicit AatData(const AatTables& tables) : tables_(tables) {}
+    AatData() = default;
+    explicit AatData(const AatTables* tables) : tables_(tables) {}
 
-    const AatTables& tables() const { return tables_; }
+    /// Points the view at another table set; the member is re-pointed rather
+    /// than reassigned so `AatData` can live inside `ShaperFont`.
+    void reset(const AatTables* tables) { tables_ = tables; }
+
+    const AatTables& tables() const { return *tables_; }
 
     /// Convenience accessors mirroring the `Deref` upstream has.
-    const auto& morx() const { return tables_.morx; }
-    const auto& mort() const { return tables_.mort; }
-    const auto& ankr() const { return tables_.ankr; }
-    const auto& kern() const { return tables_.kern; }
-    const auto& kerx() const { return tables_.kerx; }
-    const auto& trak() const { return tables_.trak; }
-    const auto& feat() const { return tables_.feat; }
-    const auto& ltag() const { return tables_.ltag; }
-    uint32_t num_glyphs() const { return tables_.num_glyphs; }
+    const auto& morx() const { return tables_->morx; }
+    const auto& mort() const { return tables_->mort; }
+    const auto& ankr() const { return tables_->ankr; }
+    const auto& kern() const { return tables_->kern; }
+    const auto& kerx() const { return tables_->kerx; }
+    const auto& trak() const { return tables_->trak; }
+    const auto& feat() const { return tables_->feat; }
+    const auto& ltag() const { return tables_->ltag; }
+    uint32_t num_glyphs() const { return tables_->num_glyphs; }
 
 private:
-    const AatTables& tables_;
+    const AatTables* tables_ = &EMPTY_AAT_TABLES;
 };
 
 /// Port of `EMPTY_AAT_DATA`.
-inline const AatData EMPTY_AAT_DATA{EMPTY_AAT_TABLES};
+inline const AatData EMPTY_AAT_DATA{&EMPTY_AAT_TABLES};
 
 /// Port of `is_morx_blocklisted`: `morx`/GSUB/GDEF length triples known broken.
 inline bool is_morx_blocklisted(uint32_t morx_len, uint32_t gsub_len, uint32_t gdef_len) {
@@ -106,8 +111,10 @@ public:
              const read_fonts::FontData& feat, const read_fonts::FontData& ltag,
              uint32_t num_glyphs, uint32_t gsub_len, uint32_t gdef_len);
 
+    /// The parsed tables, for `AatData::reset`.
+    const AatTables& tables() const { return tables_; }
     /// Port of `AatData::new`.
-    AatData data() const { return AatData(tables_); }
+    AatData data() const { return AatData(&tables_); }
 
 private:
     AatTables tables_;

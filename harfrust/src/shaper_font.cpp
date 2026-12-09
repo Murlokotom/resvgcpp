@@ -59,6 +59,34 @@ ShaperFont::ShaperFont(std::span<const uint8_t> data, uint32_t index) : data_(da
 
     // Port of `symbol_font_page`'s OS/2 read: kept for `nominal_glyph`.
     os2_ = read_fonts::tables::os2::Os2::read(table_data(read_fonts::types::Tag::new_tag("OS/2")));
+
+    // Port of `ShaperFont::new`'s AAT setup: build the tables once, so a font
+    // without any costs nothing beyond the presence checks.
+    {
+
+        const auto gsub_len = uint32_t(table_data(read_fonts::types::Tag::new_tag("GSUB")).len());
+        const auto gdef_len = uint32_t(table_data(read_fonts::types::Tag::new_tag("GDEF")).len());
+        uint32_t num_glyphs = 0;
+        if (const auto maxp = read_fonts::provider::maxp(*file); maxp.has_value()) {
+            num_glyphs = uint32_t(maxp->num_glyphs());
+        }
+        const bool any_aat = !table_data(read_fonts::types::Tag::new_tag("morx")).is_empty() ||
+                             !table_data(read_fonts::types::Tag::new_tag("mort")).is_empty() ||
+                             !table_data(read_fonts::types::Tag::new_tag("kern")).is_empty() ||
+                             !table_data(read_fonts::types::Tag::new_tag("kerx")).is_empty() ||
+                             !table_data(read_fonts::types::Tag::new_tag("trak")).is_empty() ||
+                             !table_data(read_fonts::types::Tag::new_tag("ankr")).is_empty() ||
+                             !table_data(read_fonts::types::Tag::new_tag("feat")).is_empty() ||
+                             !table_data(read_fonts::types::Tag::new_tag("ltag")).is_empty();
+        if (any_aat) {
+            aat_cache_.emplace(table_data(read_fonts::types::Tag::new_tag("morx")), table_data(read_fonts::types::Tag::new_tag("mort")),
+                               table_data(read_fonts::types::Tag::new_tag("kern")), table_data(read_fonts::types::Tag::new_tag("kerx")),
+                               table_data(read_fonts::types::Tag::new_tag("trak")), table_data(read_fonts::types::Tag::new_tag("ankr")),
+                               table_data(read_fonts::types::Tag::new_tag("feat")), table_data(read_fonts::types::Tag::new_tag("ltag")),
+                               num_glyphs, gsub_len, gdef_len);
+            aat_data_.reset(&aat_cache_->tables());
+        }
+    }
 }
 
 uint16_t ShaperFont::symbol_font_page() const {
