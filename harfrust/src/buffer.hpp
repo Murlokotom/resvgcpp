@@ -283,6 +283,10 @@ private:
     bool ensure(size_t size);
     /// Port of `enlarge`.
     bool enlarge(size_t size);
+    /// Port of `shift_forward`: moves the unread input forward so a
+    /// rewind has room, returning false if the buffer cannot.
+    bool shift_forward(size_t count);
+
     /// Port of `make_room_for`: ensures output room and splits the arrays when
     /// the output would overtake the input.
     bool make_room_for(size_t num_in, size_t num_out);

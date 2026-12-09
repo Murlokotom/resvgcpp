@@ -10,6 +10,7 @@
 #include <cstdint>
 
 #include "aat/layout_table.hpp"
+#include "buffer.hpp"
 #include "tag.hpp"
 
 namespace harfrust::aat::layout {
@@ -42,5 +43,16 @@ inline constexpr uint8_t DELETED_CLASS = 2;
 
 /// Port of `FEATURE_NONE`.
 inline constexpr uint8_t FEATURE_NONE = 0xFF;
+
+/// Port of `HB_BUFFER_SCRATCH_FLAG_AAT_HAS_DELETED`, the bit `delete_glyph` sets.
+inline constexpr uint32_t HB_BUFFER_SCRATCH_FLAG_AAT_HAS_DELETED = 0x01000000;
+
+/// Port of `remove_deleted_glyphs`: drop the glyphs a `morx` deletion left
+/// behind, once the machine no longer needs their positions.
+///
+/// It runs *after* the substitution pass (and after GPOS when GPOS runs), because
+/// a deleted glyph still has to occupy a position until every later pass has
+/// seen it.
+void remove_deleted_glyphs(Buffer& buffer);
 
 } // namespace harfrust::aat::layout

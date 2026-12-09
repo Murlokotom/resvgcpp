@@ -88,7 +88,7 @@ struct AatMapBuilder {
     /// Rust calls `morx::compile_flags` directly; the port takes it as a
     /// callback because `morx` is a separate translation unit.
     void compile(const AatData& aat, AatMap& m,
-                 const std::function<void(FeatureInfo)>& compile_flags);
+                 const std::function<void(const FeatureInfo&)>& compile_flags);
 };
 
 } // namespace harfrust::aat

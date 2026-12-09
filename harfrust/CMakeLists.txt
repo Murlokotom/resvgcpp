@@ -50,7 +50,9 @@ set(_harfrust_ported_sources
   src/script.cpp
   src/aat/common.cpp
   src/aat/kern.cpp
+  src/aat/layout.cpp
   src/aat/kerx.cpp
+  src/aat/morx.cpp
   src/aat/map.cpp
   src/aat/trak.cpp
   src/aat/mod.cpp

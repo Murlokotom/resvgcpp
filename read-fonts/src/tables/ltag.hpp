@@ -72,6 +72,10 @@ public:
         return out;
     }
 
+    /// Port of `Ltag::offset_data`: the table's own bytes, which `TagRange`
+    /// offsets are relative to.
+    [[nodiscard]] const FontData& offset_data() const { return data_; }
+
     /// Port of `Ltag::index_for_tag`.
     std::optional<uint32_t> index_for_tag(std::string_view tag) const {
         for (const auto& [index, value] : tag_indices()) {

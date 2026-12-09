@@ -119,7 +119,7 @@ void AatMapBuilder::add_feature(const AatData& aat, const Feature& feature) {
 }
 
 void AatMapBuilder::compile(const AatData& aat, AatMap& m,
-                            const std::function<void(FeatureInfo)>& compile_flags) {
+                            const std::function<void(const FeatureInfo&)>& compile_flags) {
     std::vector<FeatureEvent> feature_events;
     for (const FeatureRange& feature : features) {
         if (feature.start == feature.end) continue;

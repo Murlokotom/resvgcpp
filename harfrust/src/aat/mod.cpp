@@ -6,6 +6,7 @@
 
 #include "aat/kern.hpp"
 #include "aat/kerx.hpp"
+#include "aat/morx.hpp"
 
 #include <algorithm>
 
@@ -82,6 +83,10 @@ const KerxTableCache* AatData::kerx_cache() const {
     return cache_ != nullptr ? cache_->kerx_cache() : nullptr;
 }
 
+const MorphTableCache* AatData::morx_cache() const {
+    return cache_ != nullptr ? cache_->morx_cache() : nullptr;
+}
+
 AatData AatCache::data() const {
     AatData out(&tables_);
     out.set_cache(this);
@@ -102,6 +107,14 @@ const KerxTableCache* AatCache::kerx_cache() const {
     kerx_cache_ = std::make_unique<KerxTableCache>(
         KerxTableCache::new_(*tables_.kerx, tables_.num_glyphs));
     return kerx_cache_.get();
+}
+
+const MorphTableCache* AatCache::morx_cache() const {
+    if (morx_cache_ != nullptr) return morx_cache_.get();
+    if (!tables_.morx.has_value()) return nullptr;
+    morx_cache_ = std::make_unique<MorphTableCache>(
+        MorphTableCache::new_morx(*tables_.morx, tables_.num_glyphs));
+    return morx_cache_.get();
 }
 
 } // namespace harfrust::aat

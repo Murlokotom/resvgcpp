@@ -15,6 +15,7 @@
 #include "direction.hpp"
 #include "feature.hpp"
 #include "language.hpp"
+#include "aat/map.hpp"
 #include "ot/map.hpp"
 #include "ot/shaper/mod.hpp"
 #include "script.hpp"
@@ -30,6 +31,9 @@ struct ShapePlan {
     std::optional<Language> language;
     const ot::OtShaper* shaper = nullptr;
     ot::OtMap ot_map;
+    /// Port of `ShapePlan::aat_map`: the compiled AAT chain flags. Empty unless
+    /// `apply_morx` is set, which is what the no-user-features path reads.
+    aat::AatMap aat_map;
 
     // Port of the four masks and `requested_kerning`/`has_frac`/`has_vert`:
     // the fraction and vertical machinery.

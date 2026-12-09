@@ -392,11 +392,18 @@ bool Buffer::make_room_for(size_t num_in, size_t num_out) {
         //
         // Rust reuses `pos` for this, and `ensure` keeps `pos` exactly as long
         // as `info`, so the separate buffer is always big enough. Here
-        // `out_info_` is its own vector and has to be sized the same way.
+        // `out_info_` is its own vector, and `ensure` only grows it when the
+        // *input* grows - so a caller that writes past the output's current
+        // length without growing the input would index out of bounds. Size it
+        // to the output bound as well.
         have_separate_output_ = true;
-        out_info_.resize(info_.size(), GlyphInfo{});
+        out_info_.resize(std::max(info_.size(), out_len_ + num_out), GlyphInfo{});
         // Copy the already-written prefix across.
         for (size_t i = 0; i < out_len_; ++i) out_info_[i] = info_[i];
+    } else if (have_separate_output_ && out_len_ + num_out > out_info_.size()) {
+        // Already separate: the output bound still has to be honoured, because
+        // `ensure` grew `info_` rather than `out_info_`.
+        out_info_.resize(out_len_ + num_out, GlyphInfo{});
     }
 
     return true;
@@ -915,6 +922,33 @@ void Buffer::set_masks(ot::Mask value, ot::Mask mask, uint32_t cluster_start,
     }
 }
 
+bool Buffer::shift_forward(size_t count) {
+    if (!have_output_) return false;
+    if (!ensure(len_ + count)) return false;
+
+    max_ops_ -= int32_t(len_ - idx_);
+    if (max_ops_ < 0) {
+        successful_ = false;
+        return false;
+    }
+
+    // The destination starts past the source, so the copy runs descending to
+    // keep memmove semantics on the overlap.
+    const size_t moved = len_ - idx_;
+    if (idx_ + moved + count > info_.size()) {
+        index_failed();
+        return false;
+    }
+    for (size_t k = moved; k-- > 0;) {
+        info_[idx_ + count + k] = info_[idx_ + k];
+    }
+    for (size_t k = moved; k < count; ++k) info_[idx_ + k] = GlyphInfo{};
+
+    len_ += count;
+    idx_ += count;
+    return true;
+}
+
 bool Buffer::move_to(size_t i) {
     if (!have_output_) {
         idx_ = i;
@@ -943,7 +977,18 @@ bool Buffer::move_to(size_t i) {
         idx_ += count;
         out_len_ += count;
     } else if (out_len_ > i) {
+        // Rewinding: the output is longer than the target, so the still-unread
+        // input has to make room for the difference first.
         const size_t count = out_len_ - i;
+
+        if (idx_ < count && !shift_forward(count - idx_)) return false;
+
+        max_ops_ -= int32_t(count);
+        if (max_ops_ < 0) {
+            successful_ = false;
+            return false;
+        }
+
         idx_ -= count;
         out_len_ -= count;
         // The rewound output becomes input again.

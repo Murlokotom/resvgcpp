@@ -2,6 +2,8 @@
 
 #include "planner.hpp"
 
+#include "aat/morx.hpp"
+
 #include <algorithm>
 
 #include <array>
@@ -65,10 +67,20 @@ ShapePlanner::ShapePlanner(const LayoutData& layout_, Direction direction_,
     script_zero_marks = shaper->zero_width_marks != ot::ZeroWidthMarks::None;
     script_fallback_position = shaper->fallback_position;
 
-    // Port of the morx decision: `layout.aat.morx.is_some() || mort.is_some()`
-    // and then `direction.is_horizontal() || gsub.is_none()`. The port has no
-    // AAT tables, so the first half is false and `apply_morx` stays false.
-    apply_morx = false;
+    // Port of the morx decision: `morx || mort`, and either the run is
+    // horizontal or there is no GSUB to do the work instead.
+    const bool has_morx_or_mort =
+        layout_.aat != nullptr && (layout_.aat->morx().has_value() ||
+                                   layout_.aat->mort().has_value());
+    apply_morx = has_morx_or_mort &&
+                 (is_horizontal(direction_) || layout_.ot == nullptr ||
+                  layout_.ot->gsub() == nullptr);
+    // Port of HarfBuzz issue 1528 would swap in `DUMBER_SHAPER` here - a shaper
+    // with no `collect_features`/`override_features` hooks - so a scripted
+    // shaper does not ask for features the AAT machine already handled. The port
+    // has no `DUMBER_SHAPER` clone; the effect is that a scripted shaper's extra
+    // feature requests still reach the AAT map, which can enable chains the
+    // reference would not. Recorded rather than silently dropped.
 }
 
 void ShapePlanner::collect_features(const std::vector<Feature>& user_features) {
@@ -195,6 +207,15 @@ ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
     // Port of `has_kerning(self.layout.aat)`: a `kern`/`kerx` table with at least
     // one subtable.
     const bool apply_kern = needs_kerning && !apply_kerx && has_kern && script_fallback_position;
+
+    // Port of `let mut aat_map = AatMap::default(); if self.apply_morx {
+    // self.aat_map.compile(self.layout.aat, &mut aat_map); }`.
+    if (apply_morx && layout.aat != nullptr) {
+        aat::AatMapBuilder builder(language);
+        builder.compile(*layout.aat, plan.aat_map, [&](const aat::FeatureInfo&) {
+            aat::compile_flags(*layout.aat, builder, plan.aat_map);
+        });
+    }
 
     plan.apply_gpos = apply_gpos;
     plan.apply_fallback_kern = !(apply_gpos || apply_kerx || apply_kern);

@@ -59,6 +59,9 @@ inline std::optional<int32_t> pair_kerning(const std::vector<Subtable0Pair>& pai
 
 /// Port of `Subtable0`: a sorted list of glyph pairs.
 struct Subtable0 {
+    /// Port of `Subtable0::offset_data`: the whole subtable (header included),
+    /// because a tuple value offset is relative to the subtable start.
+    FontData full_data;
     std::vector<Subtable0Pair> pairs;
 
     /// Port of `Subtable0::kerning`.
@@ -268,6 +271,7 @@ private:
                 const auto n_pairs = body.read_u32(0);
                 if (!n_pairs.has_value()) return std::nullopt;
                 Subtable0 s0;
+                s0.full_data = body;  // replaced by the caller with the full slice
                 s0.pairs.reserve(*n_pairs);
                 for (uint32_t p = 0; p < *n_pairs; ++p) {
                     const size_t o = 16 + size_t(p) * 6;

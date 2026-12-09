@@ -7,6 +7,8 @@
 #include <cstdlib>
 
 #include "aat/kern.hpp"
+#include "aat/layout.hpp"
+#include "aat/morx.hpp"
 #include "aat/kerx.hpp"
 #include "aat/trak.hpp"
 #include "fallback.hpp"
@@ -73,10 +75,16 @@ struct OtShapeContext {
         substitute_default();
         buffer.allocate_gsubgpos_vars();
         substitute_plan();
+
+        // A deleted glyph keeps its slot until every later pass has seen it, so
+        // the removal happens after substitution - and after GPOS when GPOS runs.
+        if (plan.apply_morx && plan.apply_gpos) aat::layout::remove_deleted_glyphs(buffer);
     }
 
     /// Port of `substitute_post`.
     void substitute_post() {
+        if (plan.apply_morx && !plan.apply_gpos) aat::layout::remove_deleted_glyphs(buffer);
+
         deal_with_variation_selectors();
         hide_default_ignorables();
 
@@ -108,9 +116,36 @@ struct OtShapeContext {
     }
 
     /// Port of `substitute_plan`.
+    ///
+    /// Two substitution engines: `morx` when the font has an AAT table and the
+    /// run can use it, GSUB otherwise. The morx branch deliberately does *not*
+    /// build the digest unless GPOS runs afterwards, because only the OT
+    /// lookup-apply loop reads it.
     void substitute_plan() {
-        // The port has no AAT, so `apply_morx` is false and this is the GSUB
-        // branch.
+        if (plan.apply_morx) {
+            ot::substitute_start(font, buffer);
+            if (plan.fallback_glyph_classes) synthesize_glyph_classes();
+
+            // Port of `aat::layout::substitute`: compile a map from this run's
+            // features when there are any, else use the plan's.
+            aat::AatMap aat_map;
+            if (!features.empty()) {
+                aat::AatMapBuilder builder(plan.language);
+                for (const Feature& feature : features) {
+                    builder.add_feature(*font.layout().aat, feature);
+                }
+                builder.compile(*font.layout().aat, aat_map,
+                                [&](const aat::FeatureInfo&) {
+                                    aat::compile_flags(*font.layout().aat, builder, aat_map);
+                                });
+            }
+            const aat::AatMap& map = features.empty() ? plan.aat_map : aat_map;
+            aat::apply_morx(plan, font.layout(), font.scale(), map, buffer);
+
+            if (plan.apply_gpos) buffer.update_digest();
+            return;
+        }
+
         ot::substitute_start_with_digest(font, buffer);
         if (plan.fallback_glyph_classes) synthesize_glyph_classes();
         ot::substitute(plan, font, buffer);

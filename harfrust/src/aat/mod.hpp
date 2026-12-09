@@ -28,6 +28,7 @@
 namespace harfrust::aat {
 struct KernTableCache;
 struct KerxTableCache;
+struct MorphTableCache;
 class AatCache;
 } // namespace harfrust::aat
 
@@ -103,6 +104,8 @@ public:
 
     /// Port of `AatData::kerx_cache`: the precomputed `kerx` subtables.
     [[nodiscard]] const KerxTableCache* kerx_cache() const;
+    /// Port of `AatData::morx_cache`: the flattened `morx` chains.
+    [[nodiscard]] const MorphTableCache* morx_cache() const;
     /// The parsed `kerx` table, or `nullptr`.
     [[nodiscard]] const read_fonts::tables::kerx::Kerx* kerx_table() const {
         return tables_->kerx.has_value() ? &*tables_->kerx : nullptr;
@@ -151,6 +154,8 @@ public:
     [[nodiscard]] const KernTableCache* kern_cache() const;
     /// Port of the `kerx` `OnceCell`.
     [[nodiscard]] const KerxTableCache* kerx_cache() const;
+    /// Port of the `morx` `OnceCell`.
+    [[nodiscard]] const MorphTableCache* morx_cache() const;
     /// The destructor has to be out of line for the same reason.
     ~AatCache();
 
@@ -163,6 +168,7 @@ private:
     /// lives in `kern.hpp`, which includes this header transitively.
     mutable std::unique_ptr<KernTableCache> kern_cache_;
     mutable std::unique_ptr<KerxTableCache> kerx_cache_;
+    mutable std::unique_ptr<MorphTableCache> morx_cache_;
 };
 
 } // namespace harfrust::aat
