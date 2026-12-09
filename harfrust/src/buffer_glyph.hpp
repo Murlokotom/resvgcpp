@@ -237,6 +237,18 @@ struct GlyphInfo {
     [[nodiscard]] uint8_t get_indic_position() const { return indic_position; }
     void set_indic_position(uint8_t v) { indic_position = v; }
 
+    /// Port of `KHMER_CATEGORY_VAR` (an alias of the shared category u8).
+    /// Khmer, Myanmar and USE each alias the same byte upstream, so the port
+    /// gives each its own accessor over the same field name they use.
+    [[nodiscard]] uint8_t get_khmer_category() const { return indic_category; }
+    void set_khmer_category(uint8_t v) { indic_category = v; }
+    /// Port of `MYANMAR_CATEGORY_VAR`.
+    [[nodiscard]] uint8_t get_myanmar_category() const { return indic_category; }
+    void set_myanmar_category(uint8_t v) { indic_category = v; }
+    /// Port of `USE_CATEGORY_VAR`.
+    [[nodiscard]] uint8_t get_use_category() const { return indic_category; }
+    void set_use_category(uint8_t v) { indic_category = v; }
+
     // ---- glyph flags (port of `GlyphInfo::flags` and friends) ------------
 
     /// Port of `GlyphInfo::flags`: the low bits of `mask` are `GlyphFlags`.
@@ -454,6 +466,10 @@ struct GlyphInfo {
     /// Port of `substituted`.
     [[nodiscard]] bool substituted() const {
         return (glyph_props & glyph_props::SUBSTITUTED) != 0;
+    }
+    /// Port of `clear_substituted`.
+    void clear_substituted() {
+        glyph_props &= uint16_t(~uint16_t(glyph_props::SUBSTITUTED));
     }
     /// Port of `ligated`.
     [[nodiscard]] bool ligated() const {

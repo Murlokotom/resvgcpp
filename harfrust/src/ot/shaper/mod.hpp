@@ -21,6 +21,7 @@
 #include <string_view>
 
 #include "buffer.hpp"
+#include "ot/shaper/arabic_fallback.hpp"
 #include "direction.hpp"
 #include "script.hpp"
 #include "shaper_font.hpp"
@@ -137,6 +138,10 @@ extern const OtShaper HANGUL_SHAPER;
 extern const OtShaper THAI_SHAPER;
 extern const OtShaper ARABIC_SHAPER;
 extern const OtShaper INDIC_SHAPER;
+extern const OtShaper KHMER_SHAPER;
+extern const OtShaper MYANMAR_SHAPER;
+extern const OtShaper MYANMAR_ZAWGYI_SHAPER;
+extern const OtShaper UNIVERSAL_SHAPER;
 
 /// Port of `hangul.rs`'s `collect_features_hangul`.
 void collect_features_hangul(void* planner);
@@ -235,10 +240,22 @@ struct ArabicShapePlan {
     std::array<Mask, 8> mask_array{};
     bool do_fallback = false;
     bool has_stch = false;
+    /// Port of the `fallback_plan` cell: built on first use, because building
+    /// asks the font for glyphs.
+    std::optional<FallbackPlan> fallback_plan;
 };
 
 /// Port of `data_create_arabic`.
 [[nodiscard]] std::shared_ptr<void> arabic_create_data(const ShapePlan& plan);
+
+/// Port of `data_create_arabic` as a value, for `UniversalShapePlan` which embeds
+/// an `ArabicShapePlan` when the script has Arabic joining.
+[[nodiscard]] ArabicShapePlan arabic_shape_plan_for(const ShapePlan& plan);
+
+/// Port of `setup_masks_inner`, which USE calls before it allocates its own
+/// category byte.
+void setup_masks_arabic_inner(const ArabicShapePlan& arabic_plan,
+                              std::optional<Script> script, harfrust::Buffer& buffer);
 
 /// Port of `record_stch`: after `stch` runs, mark what multiplied as a stretch
 /// tile. Exposed so the recording itself can be tested.

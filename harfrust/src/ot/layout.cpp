@@ -3,6 +3,9 @@
 
 #include "ot/layout.hpp"
 
+#include "buffer.hpp"
+#include "buffer_glyph.hpp"
+
 namespace harfrust::ot {
 
 namespace {
@@ -214,6 +217,18 @@ std::optional<Feature> LayoutTable::read_feature(size_t index) const {
         feature.lookup_list_indices.push_back(*lookup);
     }
     return feature;
+}
+
+} // namespace harfrust::ot
+
+namespace harfrust::ot {
+
+/// Port of `clear_substitution_flags`.
+std::optional<bool> clear_substitution_flags(const ShapePlan& /*plan*/,
+                                             const ShaperFont& /*font*/,
+                                             harfrust::Buffer& buffer) {
+    for (GlyphInfo& info : buffer.info_slice_mut()) info.clear_substituted();
+    return false;
 }
 
 } // namespace harfrust::ot

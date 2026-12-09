@@ -18,7 +18,20 @@
 
 #include "types.hpp"
 
+namespace harfrust {
+struct ShapePlan;
+class ShaperFont;
+class Buffer;
+} // namespace harfrust
+
 namespace harfrust::ot {
+
+/// Port of `clear_substitution_flags`: drop `SUBSTITUTED` from every glyph, so a
+/// later pass can tell what it substituted from what an earlier one did. USE
+/// calls it before `rphf` and before `pref`.
+[[nodiscard]] std::optional<bool> clear_substitution_flags(const ShapePlan& plan,
+                                                           const ShaperFont& font,
+                                                           harfrust::Buffer& buffer);
 
 /// Port of `LookupFlag`.
 struct LookupFlag {

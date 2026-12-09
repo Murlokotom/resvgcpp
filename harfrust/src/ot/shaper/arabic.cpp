@@ -17,6 +17,7 @@
 #include "arabic_table.hpp"
 #include "buffer_glyph.hpp"
 #include "ot/shaper/mod.hpp"
+#include "ot/shaper/arabic_fallback.hpp"
 #include "plan.hpp"
 #include "planner.hpp"
 #include "tag.hpp"
@@ -361,20 +362,26 @@ constexpr bool feature_is_syriac(harfrust::Tag tag) {
 }
 
 /// Port of `data_create_arabic`.
-std::shared_ptr<void> arabic_create_data(const harfrust::ShapePlan& plan) {
-    auto out = std::make_shared<ArabicShapePlan>();
+/// Port of `data_create_arabic`, as a value.
+ArabicShapePlan arabic_shape_plan_for(const harfrust::ShapePlan& plan) {
+    ArabicShapePlan out;
 
-    out->has_stch = false;
+    out.has_stch = plan.ot_map.get_1_mask(harfrust::Tag::from_bytes("stch")) != 0;
     bool do_fallback = plan.script.has_value() && *plan.script == Script::ARABIC;
 
     for (size_t i = 0; i < ARABIC_FEATURES.size(); ++i) {
-        out->mask_array[i] = plan.ot_map.get_1_mask(ARABIC_FEATURES[i]);
+        out.mask_array[i] = plan.ot_map.get_1_mask(ARABIC_FEATURES[i]);
         do_fallback = do_fallback && (feature_is_syriac(ARABIC_FEATURES[i]) ||
                                       plan.ot_map.needs_fallback(ARABIC_FEATURES[i]));
     }
-    out->mask_array[7] = 0;
-    out->do_fallback = do_fallback;
+    out.mask_array[7] = 0;
+    out.do_fallback = do_fallback;
     return out;
+}
+
+/// Port of `|plan| Box::new(data_create_arabic(plan))`.
+std::shared_ptr<void> arabic_create_data(const harfrust::ShapePlan& plan) {
+    return std::make_shared<ArabicShapePlan>(arabic_shape_plan_for(plan));
 }
 
 /// Port of `setup_masks_arabic_plan`: run the joining machine, then give every
@@ -389,10 +396,17 @@ void setup_masks_arabic_plan(const harfrust::ShapePlan& plan, Buffer& buffer) {
         return;
     }
     const ArabicShapePlan& arabic_plan = plan.data_as<ArabicShapePlan>();
+    setup_masks_arabic_inner(arabic_plan, plan.script, buffer);
+}
 
+/// Port of `setup_masks_inner`: run the joining machine, then give every glyph
+/// the mask of the form it took. Shared with the USE shaper, whose scripts can
+/// use Arabic joining.
+void setup_masks_arabic_inner(const ArabicShapePlan& arabic_plan,
+                              std::optional<Script> script, Buffer& buffer) {
     if (!arabic_joining(buffer)) buffer.index_failed();
 
-    if (plan.script.has_value() && *plan.script == Script::MONGOLIAN) {
+    if (script.has_value() && *script == Script::MONGOLIAN) {
         mongolian_variation_selectors(buffer);
     }
 
@@ -406,6 +420,25 @@ void setup_masks_arabic_plan(const harfrust::ShapePlan& plan, Buffer& buffer) {
 std::optional<bool> deallocate_buffer_var(const harfrust::ShapePlan& /*plan*/,
                                           const ShaperFont& /*font*/, Buffer& /*buffer*/) {
     return false;
+}
+
+/// Port of `arabic_fallback_shape`: run the synthesised lookups a legacy font
+/// needs. Built once per plan and cached, because building asks the font for
+/// glyphs.
+std::optional<bool> arabic_fallback_shape(const harfrust::ShapePlan& plan,
+                                          const ShaperFont& font, Buffer& buffer) {
+    if (plan.data == nullptr) return false;
+    ArabicShapePlan& arabic_plan =
+        const_cast<ArabicShapePlan&>(plan.data_as<ArabicShapePlan>());
+    if (!arabic_plan.do_fallback) return false;
+
+    if (!arabic_plan.fallback_plan.has_value()) {
+        arabic_plan.fallback_plan = FallbackPlan::new_(plan, font);
+    }
+    if (arabic_plan.fallback_plan.has_value()) {
+        arabic_plan.fallback_plan->apply(font, buffer);
+    }
+    return true;
 }
 
 /// Port of `record_stch`: after `stch` ran, anything that multiplied is a
@@ -670,12 +703,7 @@ void collect_features_arabic(void* planner_ptr) {
         .enable_feature(harfrust::Tag::from_bytes("rlig"), F_MANUAL_ZWJ | F_HAS_FALLBACK, 1);
 
     if (planner.script.has_value() && *planner.script == Script::ARABIC) {
-        // Upstream adds `arabic_fallback_shape` here. The fallback shaper that
-        // pause would run is not ported (`arabic_fallback.rs`: it synthesises
-        // lookups for legacy fonts with no joining features, which no corpus
-        // font needs), so the pause is present but does nothing. The stage
-        // itself still splits the lookup list where upstream splits it.
-        planner.ot_map.add_gsub_pause(nullptr);
+        planner.ot_map.add_gsub_pause(reinterpret_cast<void*>(arabic_fallback_shape));
     }
 
     planner.ot_map

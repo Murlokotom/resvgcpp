@@ -74,10 +74,18 @@ set(_harfrust_ported_sources
   src/ot/shaper/thai.cpp
   src/ot/shaper/indic_machine.cpp
   src/ot/shaper/indic.cpp
+  src/ot/shaper/khmer.cpp
+  src/ot/shaper/khmer_machine.cpp
+  src/ot/shaper/myanmar.cpp
+  src/ot/shaper/myanmar_machine.cpp
+  src/ot/shaper/use.cpp
+  src/ot/shaper/use_machine.cpp
+  src/ot/shaper/use_table.cpp
   src/ot/shaper/vowel_constraints.cpp
   src/ot/shaper/indic_reorder.cpp
   src/ot/shaper/syllabic.cpp
   src/ot/shaper/arabic.cpp
+  src/ot/shaper/arabic_fallback.cpp
   src/shaper_font.cpp
   src/normalize.cpp
   src/fallback.cpp
