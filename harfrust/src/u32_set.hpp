@@ -110,6 +110,32 @@ public:
     /// Port of `U32Set::iter_ranges`.
     [[nodiscard]] const std::vector<U32Range>& iter_ranges() const { return ranges_; }
 
+    /// Port of `U32Set::insert_range`, inclusive on both ends.
+    void insert_range(uint32_t first, uint32_t last) {
+        if (first > last) return;
+        size_t lo = 0;
+        size_t hi = ranges_.size();
+        while (lo < hi) {
+            const size_t mid = lo + (hi - lo) / 2;
+            if (ranges_[mid].second < first) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        // Merge every range that overlaps or touches `[first, last]`.
+        size_t end = lo;
+        while (end < ranges_.size() && ranges_[end].first <= last + (last != UINT32_MAX ? 1 : 0)) {
+            if (ranges_[end].first < first) first = ranges_[end].first;
+            if (ranges_[end].second > last) last = ranges_[end].second;
+            ++end;
+        }
+        U32Range merged{first, last};
+        ranges_.erase(ranges_.begin() + std::ptrdiff_t(lo),
+                      ranges_.begin() + std::ptrdiff_t(end));
+        ranges_.insert(ranges_.begin() + std::ptrdiff_t(lo), merged);
+    }
+
     [[nodiscard]] bool is_empty() const { return ranges_.empty(); }
 
     /// Port of `U32Set::len`: the number of members.

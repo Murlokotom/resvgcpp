@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "aat/kern.hpp"
 #include "aat/trak.hpp"
 #include "fallback.hpp"
 #include "normalize.hpp"
@@ -161,10 +162,14 @@ struct OtShapeContext {
         }
 
         if (plan.apply_gpos) ot::position(plan, font, buffer);
-        // `apply_kerx` and `apply_kern` are still constant false: the `kerx` and
-        // `kern` engines are not ported yet, and `planner` cannot set either flag
-        // before they are.
-        if (plan.apply_fallback_kern) fallback::fallback_kern(buffer);
+        if (plan.apply_kerx) {
+            // `kerx` is not ported yet; `planner` cannot set this flag until it
+            // is, so the branch is here for the day it lands.
+        } else if (plan.apply_kern) {
+            aat::apply_kern(plan, font.layout(), font.scale(), buffer);
+        } else if (plan.apply_fallback_kern) {
+            fallback::fallback_kern(buffer);
+        }
         if (plan.apply_trak) {
             aat::apply_trak(plan, font.layout(), font.scale(), point_size, buffer);
         }

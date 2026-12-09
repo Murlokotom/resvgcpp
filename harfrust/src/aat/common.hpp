@@ -13,11 +13,14 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "aat/map.hpp"
+#include "tables/aat.hpp"
 #include "buffer.hpp"
 #include "cache.hpp"
 #include "ot/data.hpp"
@@ -50,6 +53,133 @@ using ClassCache = MappingCache;
     const auto klass = lookup(glyph).value_or(1);  // class::OUT_OF_BOUNDS
     cache.set(glyph, klass);
     return klass;
+}
+
+// ---------------------------------------------------------------------------
+// Safe-to-break accelerators
+// ---------------------------------------------------------------------------
+
+/// Port of `WOULDBE_NONE`.
+inline constexpr int32_t WOULDBE_NONE = INT32_MAX;
+
+/// Port of `pack_wouldbe`: the signed new state shifted left, with the advance
+/// bit at the bottom.
+///
+/// State indices come from `u16` offsets or indices, so shifting preserves the
+/// sign and cannot collide with `WOULDBE_NONE`.
+[[nodiscard]] inline int32_t pack_wouldbe(int32_t new_state, bool advance) {
+    return (new_state << 1) | (advance ? 1 : 0);
+}
+
+/// Port of `SafeToBreakAccel`: per-table storage, one contiguous vector per
+/// field, which each subtable takes a slice of.
+struct SafeToBreakAccel {
+    std::vector<int32_t> wouldbe;
+    std::vector<uint64_t> eot_tail;
+};
+
+/// Port of `SafeToBreakSubtable`: the slice one subtable's view covers.
+struct SafeToBreakSubtable {
+    uint32_t wouldbe_start = 0;
+    uint32_t wouldbe_end = 0;
+    uint32_t eot_tail_start = 0;
+    uint32_t eot_tail_end = 0;
+
+    /// Port of `SafeToBreakSubtable::accel_bytes`.
+    [[nodiscard]] size_t accel_bytes() const {
+        return size_t(wouldbe_end - wouldbe_start) * sizeof(int32_t) +
+               size_t(eot_tail_end - eot_tail_start) * sizeof(uint64_t);
+    }
+};
+
+/// Port of `SafeToBreak`: the slice of `SafeToBreakAccel` belonging to the
+/// active subtable.
+///
+/// This drives only *glyph flags* (`unsafe-to-break`/`unsafe-to-concat`), never
+/// a glyph id or a position, so a mistake here cannot change the rendered
+/// pixels - it changes the granularity of break opportunities that a line
+/// breaker would see.
+class SafeToBreak {
+public:
+    SafeToBreak() = default;
+    SafeToBreak(uint32_t n_classes, std::span<const int32_t> wouldbe,
+                std::span<const uint64_t> eot_tail)
+        : n_classes_(n_classes), wouldbe_(wouldbe), eot_tail_(eot_tail) {}
+
+    /// Port of `wouldbe_matches`: condition 2c - would starting from the start
+    /// state on this class take the same non-actionable, same-advance
+    /// transition?
+    [[nodiscard]] bool wouldbe_matches(uint16_t klass, int32_t next_state, bool advance) const {
+        size_t cls = klass;
+        if (cls >= n_classes_) cls = 1;  // class::OUT_OF_BOUNDS
+        if (cls >= wouldbe_.size()) return false;
+        return wouldbe_[cls] == pack_wouldbe(next_state, advance);
+    }
+
+    /// Port of `eot_safe_high`: condition 3 for states 64 and up.
+    [[nodiscard]] bool eot_safe_high(int32_t state) const {
+        const size_t ix = size_t(state - 64);
+        const size_t word_ix = ix / 64;
+        if (word_ix >= eot_tail_.size()) return false;
+        return (eot_tail_[word_ix] & (uint64_t(1) << (ix % 64))) != 0;
+    }
+
+private:
+    uint32_t n_classes_ = 0;
+    std::span<const int32_t> wouldbe_;
+    std::span<const uint64_t> eot_tail_;
+};
+
+/// Port of `SafeToBreakAccel::empty_subtable`.
+[[nodiscard]] SafeToBreakSubtable empty_safe_to_break_subtable(const SafeToBreakAccel& accel);
+
+/// Port of `SafeToBreakAccel::subtable`.
+[[nodiscard]] std::optional<SafeToBreak> safe_to_break_view(const SafeToBreakAccel& accel,
+                                                            const SafeToBreakSubtable& subtable);
+
+/// The `is_actionable` / `can_advance` predicates a machine's kind supplies.
+using EntryPredicate = bool (*)(const read_fonts::tables::aat::StateEntry&);
+
+/// Port of `SafeToBreakAccel::build_legacy`: the `kern` format 1 counterpart,
+/// with one-byte state cells and `u8` classes.
+[[nodiscard]] SafeToBreakSubtable build_legacy_safe_to_break(
+    SafeToBreakAccel& accel, const read_fonts::tables::aat::StateTable& machine,
+    EntryPredicate is_actionable, EntryPredicate can_advance);
+
+/// Port of `SafeToBreakAccel::build_extended`: the `morx`/`kerx` form.
+[[nodiscard]] SafeToBreakSubtable build_extended_safe_to_break(
+    SafeToBreakAccel& accel, const read_fonts::tables::aat::ExtendedStateTable& machine,
+    const read_fonts::FontData& data, EntryPredicate is_actionable, EntryPredicate can_advance);
+
+/// Port of `collect_start_end_safe_to_break`: which of states 0..63 have no
+/// actionable end-of-text transition.
+template <typename Machine>
+[[nodiscard]] uint64_t collect_start_end_safe_to_break(const Machine& machine) {
+    uint64_t result = 0;
+    for (int32_t state = 0; state < 64; ++state) {
+        const auto entry = machine.entry(state, 0);  // class::END_OF_TEXT
+        const bool bit = !entry.has_value() || (entry->flags & 0x3FFF) == 0;
+        if (bit) result |= uint64_t(1) << state;
+    }
+    return result;
+}
+
+/// Port of `extended_class_count`: how many columns of the extended state table
+/// at the start of `data` can hold an entry.
+///
+/// `n_classes` is not checked against the state array, which runs from its
+/// offset to the end of the subtable; a column past its end fails `entry()` in
+/// every state. Classes are u16 values, so columns past 0x10000 are unreachable.
+[[nodiscard]] inline size_t extended_class_count(size_t n_classes, const read_fonts::FontData& data) {
+    // `StateTableParts::read` is the 16-byte extended header: n_classes, then
+    // three offsets. Only the state array offset is needed here.
+    const auto state_off = data.read_u32(8);
+    size_t n_cells = 0;
+    if (state_off.has_value() && data.len() > *state_off) {
+        n_cells = (data.len() - *state_off) / 2;
+    }
+    size_t out = std::min(n_classes, n_cells);
+    return std::min(out, size_t(1) << 16);
 }
 
 /// Port of `AatApplyContext`.
@@ -85,8 +215,10 @@ public:
     SetDigest first_digest;
     const U32Set* second_set = nullptr;
     bool second_set_gates = false;
-    const ClassCache* machine_class_cache = nullptr;
+    ClassCache* machine_class_cache = nullptr;
     uint64_t start_end_safe_to_break = 0;
+    /// Port of `AatApplyContext::safe_to_break`: this subtable's slice.
+    std::optional<SafeToBreak> safe_to_break;
 
     /// Port of `scale_x`.
     [[nodiscard]] int32_t scale_x(int32_t value) const { return scale.scale_x(value); }

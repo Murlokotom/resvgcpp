@@ -2,6 +2,8 @@
 
 #include "planner.hpp"
 
+#include <algorithm>
+
 #include <array>
 
 #include "ot/data.hpp"
@@ -175,13 +177,30 @@ ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
     const bool has_gpos = !disable_gpos && layout.ot != nullptr && layout.ot->gpos() != nullptr;
     bool apply_gpos = has_gpos;
 
-    (void)has_gsub;
-    (void)has_gpos_kern;
+    // Port of the `kern`/`kerx` decision. `kerx` is not ported yet, so `has_kerx`
+    // is false and the upstream precedence (GPOS over kerx over kern) collapses
+    // to "GPOS, else kern".
+    const bool has_kerx = layout.aat != nullptr && layout.aat->kerx().has_value();
+    bool apply_kerx = false;
+
+    // Prefer GPOS over kerx when GSUB is present too; see upstream's comment.
+    if (has_kerx && !(has_gsub && has_gpos)) {
+        apply_kerx = true;
+        apply_gpos = false;
+    }
+
+    const bool needs_kerning = !has_gpos_kern || !apply_gpos;
+    if (needs_kerning && has_kerx) apply_kerx = true;
+
+    const bool has_kern = layout.aat != nullptr && layout.aat->kern_table() != nullptr;
+    // Port of `has_kerning(self.layout.aat)`: a `kern`/`kerx` table with at least
+    // one subtable.
+    const bool apply_kern = needs_kerning && !apply_kerx && has_kern && script_fallback_position;
 
     plan.apply_gpos = apply_gpos;
-    plan.apply_fallback_kern = !apply_gpos;
-    plan.apply_kern = false;
-    plan.apply_kerx = false;
+    plan.apply_fallback_kern = !(apply_gpos || apply_kerx || apply_kern);
+    plan.apply_kern = apply_kern;
+    plan.apply_kerx = apply_kerx;
     plan.apply_morx = apply_morx;
     // Port of `let apply_trak = self.layout.apply_trak;`: `trak`+`STAT` present.
     plan.apply_trak = layout.apply_trak;
@@ -194,10 +213,27 @@ ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
     // `apply_gpos` instead skipped mark zeroing in every font without GPOS, and
     // those fonts are exactly the ones the fallback positioner then moves by
     // hand — so the mark kept its advance *and* got the offset.
-    plan.zero_marks = script_zero_marks;
+    // Port of `zero_marks`:
+    //   script_zero_marks && (!apply_kerx || apply_gpos)
+    //                      && (!apply_kern || !has_machine_kerning)
+    const bool has_machine_kerning =
+        layout.aat != nullptr && layout.aat->kern().has_value() &&
+        std::any_of(layout.aat->kern()->subtables().begin(),
+                    layout.aat->kern()->subtables().end(),
+                    [](const read_fonts::tables::kern::Subtable& s) { return s.format == 1; });
+    plan.zero_marks = script_zero_marks && (!apply_kerx || apply_gpos) &&
+                      (!apply_kern || !has_machine_kerning);
     plan.has_gpos_mark = apply_gpos && plan.ot_map.get_1_mask(Tag::from_bytes("mark")) != 0;
 
-    bool adjust_mark_positioning_when_zeroing = !apply_gpos;
+    const bool has_cross_kerning =
+        layout.aat != nullptr && layout.aat->kern().has_value() &&
+        std::any_of(layout.aat->kern()->subtables().begin(),
+                    layout.aat->kern()->subtables().end(),
+                    [](const read_fonts::tables::kern::Subtable& s) {
+                        return s.is_cross_stream();
+                    });
+    bool adjust_mark_positioning_when_zeroing =
+        !apply_gpos && !apply_kerx && (!apply_kern || !has_cross_kerning);
     plan.fallback_mark_positioning =
         adjust_mark_positioning_when_zeroing && script_fallback_position;
 

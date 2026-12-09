@@ -4,6 +4,8 @@
 
 #include "aat/mod.hpp"
 
+#include "aat/kern.hpp"
+
 #include <algorithm>
 
 namespace harfrust::aat {
@@ -67,6 +69,26 @@ AatCache::AatCache(const read_fonts::FontData& morx_data,
     tables_.trak = read_fonts::tables::trak::Trak::read(trak_data);
     tables_.feat = read_fonts::tables::feat::Feat::read(feat_data);
     tables_.ltag = read_fonts::tables::ltag::Ltag::read(ltag_data);
+}
+
+AatCache::~AatCache() = default;
+
+const KernTableCache* AatData::kern_cache() const {
+    return cache_ != nullptr ? cache_->kern_cache() : nullptr;
+}
+
+AatData AatCache::data() const {
+    AatData out(&tables_);
+    out.set_cache(this);
+    return out;
+}
+
+const KernTableCache* AatCache::kern_cache() const {
+    if (kern_cache_ != nullptr) return kern_cache_.get();
+    if (!tables_.kern.has_value()) return nullptr;
+    kern_cache_ = std::make_unique<KernTableCache>(
+        KernTableCache::new_(*tables_.kern, tables_.num_glyphs));
+    return kern_cache_.get();
 }
 
 } // namespace harfrust::aat

@@ -244,6 +244,10 @@ public:
     }
 
     [[nodiscard]] size_t n_classes() const { return n_classes_; }
+    /// Port of the `state_array` slice: u16 cells from the offset to the end.
+    [[nodiscard]] FontData state_array() const { return data_; }
+    /// Port of `ExtendedStateTable::header.state_array_offset()`.
+    [[nodiscard]] uint32_t state_array_offset() const { return state_offset_; }
 
     /// Port of `ExtendedStateTable::class`: a glyph's class, with the deleted
     /// glyph handled before the lookup as upstream does.
@@ -324,10 +328,32 @@ public:
         out.class_offset_ = data.read_u16(2).value_or(0);
         out.state_offset_ = data.read_u16(4).value_or(0);
         out.entry_offset_ = data.read_u16(6).value_or(0);
+        // Port of `StateTable::from_parts`: an empty class table is malformed,
+        // not a machine with no classes.
+        if (out.n_classes_ == 0) return std::nullopt;
         return out;
     }
 
     [[nodiscard]] size_t n_classes() const { return n_classes_; }
+    /// Port of `StateTable::header.state_size()`: the class count.
+    [[nodiscard]] uint16_t state_size() const { return n_classes_; }
+    /// Port of `StateTable::header.state_array_offset()`.
+    [[nodiscard]] uint16_t state_array_offset() const { return state_offset_; }
+    /// Port of the `state_array` slice: bytes from the offset to the table end.
+    [[nodiscard]] FontData state_array() const { return data_; }
+    /// Port of `ClassSubtable::first_glyph`.
+    [[nodiscard]] uint16_t class_first_glyph() const {
+        return data_.read_u16(class_offset_).value_or(0);
+    }
+    /// Port of `ClassSubtable::n_glyphs`.
+    [[nodiscard]] uint16_t class_count() const {
+        return data_.read_u16(class_offset_ + 2).value_or(0);
+    }
+    /// Port of `ClassSubtable::class_array()[i]`.
+    [[nodiscard]] std::optional<uint8_t> class_at(size_t i) const {
+        if (i >= class_count()) return std::nullopt;
+        return data_.read_u8(class_offset_ + 4 + i);
+    }
 
     /// Port of `StateTable::class`.
     ///
@@ -398,6 +424,10 @@ public:
 
     /// Port of `StateEntry::RAW_BYTE_LEN` for the legacy form: newState + flags.
     [[nodiscard]] size_t state_entry_size() const { return 4; }
+
+    /// Port of `StateTable::read_value::<i16>`: an entry's kerning value, read
+    /// from the subtable's own bytes at `offset`.
+    std::optional<int16_t> read_value_i16(uint16_t offset) const { return data_.read_i16(offset); }
 
 private:
     /// Port of `StateEntry::read_with_args`, the legacy shape: the on-disk

@@ -26,6 +26,11 @@
 #include "tables/trak.hpp"
 
 namespace harfrust::aat {
+struct KernTableCache;
+class AatCache;
+} // namespace harfrust::aat
+
+namespace harfrust::aat {
 
 /// Port of `MAX_SUBTABLES`: a `kern`/`kerx`/`mort`/`morx` table declaring more
 /// is ignored. Each applied subtable walks the whole buffer, so this bounds it.
@@ -81,8 +86,26 @@ public:
     const auto& ltag() const { return tables_->ltag; }
     uint32_t num_glyphs() const { return tables_->num_glyphs; }
 
+    /// Port of `AatData::kern_cache`: the parsed subtables plus their
+    /// precomputed glyph sets.
+    ///
+    /// Upstream builds it lazily in a `OnceCell` borrowed from the `AatCache`;
+    /// the port keeps the `AatCache` pointer so the same cache is reused across
+    /// plans and stays alive for the font's lifetime.
+    [[nodiscard]] const KernTableCache* kern_cache() const;
+
+    /// The parsed `kern` table, or `nullptr`. Used by `apply_kern`'s presence
+    /// check without pulling in the whole cache.
+    [[nodiscard]] const read_fonts::tables::kern::Kern* kern_table() const {
+        return tables_->kern.has_value() ? &*tables_->kern : nullptr;
+    }
+
+    /// Port of the `cache` field upstream carries.
+    void set_cache(const AatCache* cache) { cache_ = cache; }
+
 private:
     const AatTables* tables_ = &EMPTY_AAT_TABLES;
+    const AatCache* cache_ = nullptr;
 };
 
 /// Port of `EMPTY_AAT_DATA`.
@@ -114,10 +137,21 @@ public:
     /// The parsed tables, for `AatData::reset`.
     const AatTables& tables() const { return tables_; }
     /// Port of `AatData::new`.
-    AatData data() const { return AatData(&tables_); }
+    AatData data() const;
+
+    /// Port of the `kern` `OnceCell`: built once, on first use.
+    [[nodiscard]] const KernTableCache* kern_cache() const;
+    /// The destructor has to be out of line for the same reason.
+    ~AatCache();
 
 private:
     AatTables tables_;
+    /// Port of `AatCache::kern`: `OnceCell<KernTableCache>`.
+    ///
+    /// C++ deviation: `unique_ptr` rather than `optional`, because
+    /// `optional<T>` needs `T` complete at this point and `KernTableCache`
+    /// lives in `kern.hpp`, which includes this header transitively.
+    mutable std::unique_ptr<KernTableCache> kern_cache_;
 };
 
 } // namespace harfrust::aat

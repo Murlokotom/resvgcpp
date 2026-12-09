@@ -49,6 +49,7 @@ endif()
 set(_harfrust_ported_sources
   src/script.cpp
   src/aat/common.cpp
+  src/aat/kern.cpp
   src/aat/map.cpp
   src/aat/trak.cpp
   src/aat/mod.cpp
