@@ -23,6 +23,7 @@
 #include "tables/hhea.hpp"
 #include "tables/hmtx.hpp"
 #include "tables/maxp.hpp"
+#include "tables/os2.hpp"
 #include "types.hpp"
 
 namespace harfrust {
@@ -67,6 +68,11 @@ public:
     virtual ~ShaperFont() = default;
 
     /// Port of `nominal_glyph`: the glyph a codepoint maps to, if any.
+    ///
+    /// For a legacy Windows symbol font this is `map_unicode` in upstream: the
+    /// codepoint is first remapped through the Arabic PUA table of the font's
+    /// OS/2 symbol page (`0xB200` simplified, `0xB300` traditional) and the
+    /// result is looked up in the cmap.
     [[nodiscard]] virtual std::optional<uint32_t> nominal_glyph(uint32_t codepoint) const;
 
     /// Port of `has_glyph`: whether the font maps the codepoint to a non-zero
@@ -124,7 +130,15 @@ private:
     Scale scale_;
     /// Port of `ShaperFont::ot`: the font's layout tables.
     std::optional<ot::OtData> ot_;
+    /// Port of `symbol_font_page`'s two inputs: whether the charmap is a symbol
+    /// one, and the OS/2 table whose `fs_selection` names the page.
+    bool symbol_charmap_ = false;
+    std::optional<read_fonts::tables::os2::Os2> os2_;
     uint16_t units_per_em_ = 1000;
+
+    /// Port of `symbol_font_page`: the OS/2 `fsSelection` high byte, but only
+    /// for a version-0 OS/2 and only when the charmap is a symbol one.
+    [[nodiscard]] uint16_t symbol_font_page() const;
 };
 
 } // namespace harfrust

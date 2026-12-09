@@ -40,6 +40,20 @@ struct FontResolver {
     static FallbackSelectionFn default_fallback_selector();
 };
 
+/// Port of `FontdbResolver`: a `FontResolver` that selects from a
+/// `fontdb::Database`.
+///
+/// Upstream this is a distinct type holding a lazy `Database` and a
+/// key-per-face map; here the default selectors already do exactly that against
+/// a `shared_ptr<Database>`, so the type is a named alias rather than a second
+/// implementation. The one thing it adds is `system()`, which loads the system
+/// fonts the way the crate does.
+///
+/// C++ deviation: the Rust type carries its own `LazyLock<FontdbState>`; the port
+/// borrows the `Database` from the caller (which `resvg`'s C API owns), so a
+/// `FontdbResolver` is a `FontResolver` and nothing more.
+using FontdbResolver = FontResolver;
+
 /// Port of `has_char`: whether the face's selected Unicode cmap maps `c`.
 ///
 /// Built from a `FontRef` over the face data, the same way `usvg` does it (it

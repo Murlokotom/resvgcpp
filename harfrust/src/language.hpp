@@ -6,11 +6,24 @@
 
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace harfrust {
+
+/// Compares a four-byte tag against a four-char array, as Rust's `[u8; 4]`
+/// `Ord` does.
+[[nodiscard]] inline int compare4(const uint8_t (&a)[4], const std::array<char, 5>& b) {
+    for (int i = 0; i < 4; ++i) {
+        const auto lhs = static_cast<uint8_t>(a[i]);
+        const auto rhs = static_cast<uint8_t>(b[size_t(i)]);
+        if (lhs != rhs) return lhs < rhs ? -1 : 1;
+    }
+    return 0;
+}
 
 /// A language tag used to select shaping rules.
 class Language {
@@ -45,6 +58,13 @@ public:
         }
         return spec.size() == len || (len < spec.size() && spec[len] == '-');
     }
+
+    /// Port of `Language::from_tag`: an OpenType language-system tag to BCP 47.
+    ///
+    /// Unknown tags use HarfBuzz's private-use `x-hbot-` spelling so they
+    /// round-trip through `Script::tags_for_language`. `dflt` returns
+    /// `nullopt`.
+    [[nodiscard]] static std::optional<Language> from_tag(uint32_t tag);
 
     bool operator==(const Language&) const = default;
 

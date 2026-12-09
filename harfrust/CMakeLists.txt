@@ -48,6 +48,7 @@ endif()
 # port; `lib.cpp` (the HarfBuzz shim) is deliberately not part of it.
 set(_harfrust_ported_sources
   src/script.cpp
+  src/language.cpp
   src/tag.cpp
   src/feature.cpp
   src/buffer.cpp
