@@ -36,6 +36,13 @@ style):
 - `Buffer::make_room_for` under-sized the separate output array.
 - `Buffer::move_to` was missing the whole rewind half (`shift_forward`).
 
+**AAT has a real corpus now.** No pinned baseline font carries an AAT table, so
+five system fonts are referenced from `test/svg/aat-corpus.json` (arial, verdana,
+pala, tahoma, monbaiti) and compared against the crate by
+`test/rust/harfrust_dump/aat_corpus.py`. They are **5/5 byte-identical**; the
+comparison is what found the `kern` cursor bug and the GPOS-extension
+mis-dispatch.
+
 Remaining AAT gaps, recorded rather than hidden:
 
 - **`mort`** (the pre-`morx` engine) is not ported. A `mort`-only font falls
