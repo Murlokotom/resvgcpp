@@ -83,12 +83,27 @@ thing to link and one to trust; `PORTED` builds the whole crate from this tree
 and needs no shaping library, which is what a consumer embedding resvgcpp on a
 platform without HarfBuzz wants.
 
-`PORTED` is complete: GSUB, GPOS, normalisation, the fallback positioner and
-every shaper the crate has - Hebrew, Hangul, Thai, Arabic, Indic, USE, Khmer and
-Myanmar, plus the Arabic fallback shaper for legacy fonts. The ported backend
-renders the same 1679-document corpus pixel-identically at tolerance 0 as the
-HarfBuzz one. The corpus selects only some of those shapers, so the rest are
-verified by the crate comparison rather than by pixels; `MODULES.md` says which.
+`PORTED` covers the OpenType shaping path completely: GSUB, GPOS, normalisation,
+the fallback positioner and every OpenType shaper the crate has - Hebrew, Hangul,
+Thai, Arabic, Indic, USE, Khmer and Myanmar, plus the Arabic fallback shaper for
+legacy fonts. The ported backend renders the same 1679-document corpus at
+tolerance 0 as the HarfBuzz one.
+
+It is **not** a complete port of the crate. What is still missing, and why it
+does not show up in that comparison:
+
+* **AAT** (`morx`/`kerx`/`kern`/`trak`, ~7,200 lines). The second shaping engine,
+  used by Apple system fonts. No corpus font has any of those tables, so the
+  port's `apply_morx`/`apply_kerx`/`apply_trak` stay false and a font that relies
+  on them shapes differently than under Rust.
+* **Arabic PUA remapping** for legacy Windows symbol fonts (OS/2 page 0xB200 /
+  0xB300). `nominal_glyph` maps the codepoint through a PUA table upstream; the
+  port does not, so such a font maps differently.
+* **`LanguageTags`** (the OT-language-tag -> BCP-47 reverse table), part of the
+  crate's public API.
+* **`COLR`/`SVG` colour glyphs** in `usvg`: `FontCache::colr` returns nothing.
+
+`MODULES.md` and `PORTING_STATUS.md` have the per-file detail.
 
 ### Library type
 

@@ -201,6 +201,20 @@ Source: crate `harfrust` 0.16.1.
   construction and by the crate comparison, not by pixels. `PORTING_STATUS.md`
   says so per module.
 
+  **Not ported**, and this is a real gap rather than a corpus limitation:
+
+  * **AAT** (`aat/{common,kern,kerx,layout,map,mod,morx,trak}.rs`, ~7,200 lines).
+    The second shaping engine (`morx`/`kerx`/`kern`/`trak`), used by Apple system
+    fonts. Upstream reaches it from `plan.rs`, `planner.rs` and `shape.rs`; the
+    port has neither an AAT parser nor a `trak` reader, so `apply_morx`,
+    `apply_kerx`, `apply_kern` and `apply_trak` are always false. A font whose
+    only shaping is AAT therefore shapes with the OpenType path instead.
+  * **`ot/shaper/arabic_pua.rs`**: `nominal_glyph` remaps codepoints through a PUA
+    table for legacy Windows symbol fonts (OS/2 page `0xB200`/`0xB300`). The port
+    maps them directly, so such a font resolves glyphs differently.
+  * **`tag_reverse.rs`** and the `LanguageTags`/`ScriptTags` public types: the
+    reverse OT-language-tag table. Absent from the port's public surface.
+
 **Two CMake targets** because both backends define the same `harfrust::`
 symbols (that is the point of a drop-in backend) and cannot share a library:
 
