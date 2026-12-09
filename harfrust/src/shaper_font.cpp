@@ -78,6 +78,11 @@ ShaperFont::ShaperFont(std::span<const uint8_t> data, uint32_t index) : data_(da
                              !table_data(read_fonts::types::Tag::new_tag("ankr")).is_empty() ||
                              !table_data(read_fonts::types::Tag::new_tag("feat")).is_empty() ||
                              !table_data(read_fonts::types::Tag::new_tag("ltag")).is_empty();
+        // Port of `LayoutCache::new`: `trak` applies only when the font also has
+        // a `STAT` table, which is how HarfBuzz detects a "modern" font.
+        apply_trak_ = !table_data(read_fonts::types::Tag::new_tag("trak")).is_empty() &&
+                      !table_data(read_fonts::types::Tag::new_tag("STAT")).is_empty();
+
         if (any_aat) {
             aat_cache_.emplace(table_data(read_fonts::types::Tag::new_tag("morx")), table_data(read_fonts::types::Tag::new_tag("mort")),
                                table_data(read_fonts::types::Tag::new_tag("kern")), table_data(read_fonts::types::Tag::new_tag("kerx")),

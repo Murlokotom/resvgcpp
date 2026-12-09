@@ -183,7 +183,8 @@ ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
     plan.apply_kern = false;
     plan.apply_kerx = false;
     plan.apply_morx = apply_morx;
-    plan.apply_trak = false;
+    // Port of `let apply_trak = self.layout.apply_trak;`: `trak`+`STAT` present.
+    plan.apply_trak = layout.apply_trak;
 
     // Port of `zero_marks`:
     //   script_zero_marks && (!apply_kerx || apply_gpos)

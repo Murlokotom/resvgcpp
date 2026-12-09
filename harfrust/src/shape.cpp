@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "aat/trak.hpp"
 #include "fallback.hpp"
 #include "normalize.hpp"
 #include "ot/gpos/mod.hpp"
@@ -160,6 +161,13 @@ struct OtShapeContext {
         }
 
         if (plan.apply_gpos) ot::position(plan, font, buffer);
+        // `apply_kerx` and `apply_kern` are still constant false: the `kerx` and
+        // `kern` engines are not ported yet, and `planner` cannot set either flag
+        // before they are.
+        if (plan.apply_fallback_kern) fallback::fallback_kern(buffer);
+        if (plan.apply_trak) {
+            aat::apply_trak(plan, font.layout(), font.scale(), point_size, buffer);
+        }
 
         if (plan.zero_marks && plan.shaper->zero_width_marks == ot::ZeroWidthMarks::ByGdefLate) {
             zero_mark_widths_by_gdef(adjust_offsets_when_zeroing);
@@ -174,6 +182,7 @@ struct OtShapeContext {
                                      adjust_offsets_when_zeroing);
         }
     }
+
 
     /// Port of `setup_masks`.
     void setup_masks() {
