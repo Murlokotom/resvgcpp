@@ -5,6 +5,49 @@
 
 # resvgcpp Porting Status
 
+## Session 2026-12-09 (harfrust AAT engine: `trak`, `kern`, `kerx`, `morx`)
+
+**Status: the AAT engine is ported.** Every applicator is now a real planner
+decision that runs from the shaping pipeline in upstream's order.
+
+| Piece | Location | Status |
+|---|---|---|
+| State tables (legacy + extended) | `read-fonts/src/tables/aat.hpp` | Ported, `harfrust_aat_state_test` |
+| `Lookup` (formats 0/2/4/6/8/10) | `read-fonts/src/tables/aat.hpp` | Ported, record offsets corrected |
+| Shared context, safe-to-break | `harfrust/src/aat/common.{hpp,cpp}` | Ported |
+| `trak` | `harfrust/src/aat/trak.{hpp,cpp}` | Ported, `harfrust_trak_test` |
+| `kern` (formats 0/1/2/3) | `harfrust/src/aat/kern.{hpp,cpp}` | Ported, `harfrust_kern_test` |
+| `kerx` (formats 0/1/2/4/6) | `harfrust/src/aat/kerx.{hpp,cpp}` | Ported, `harfrust_kerx_test` |
+| `morx` (0/1/2/4/5 + `compile_flags`) | `harfrust/src/aat/morx.{hpp,cpp}` | Ported, `harfrust_morx_test` |
+| `remove_deleted_glyphs` | `harfrust/src/aat/layout.cpp` | Ported |
+
+Real bugs found and fixed while doing this (each changed behaviour, not just
+style):
+
+- The three reserved AAT state classes are `0/1/2`, not `0xFFFF/0x1FF/0x1FE`.
+  Every state machine clamped an out-of-range class to a column past its own
+  state array, and never probed an end-of-text transition.
+- The legacy state array is one **byte** per cell (not `u16`), and its entry
+  offsets are already byte offsets (not indices).
+- `Lookup` formats 2/4/6 have a **12-byte** header; records start at +12, and
+  `segment_first`/`segment_last` were both reading the first u16.
+- `kerx` format 2 skips `rowWidth` as a `u32`; its reader didn't exist at all for
+  format 0 or 6.
+- `Buffer::make_room_for` under-sized the separate output array.
+- `Buffer::move_to` was missing the whole rewind half (`shift_forward`).
+
+Remaining AAT gaps, recorded rather than hidden:
+
+- **`mort`** (the pre-`morx` engine) is not ported. A `mort`-only font falls
+  through to GSUB.
+- **`DUMBER_SHAPER`** is not ported, so a scripted shaper's extra feature
+  requests still reach the AAT map.
+- **No corpus font carries a single AAT table** (checked all 17), so the engine
+  is unit-verified with hand-built tables, not corpus-verified.
+
+Corpus parity after the changes: **1679/1679 at tolerance 0**, `harfrust_dump`
+17/17.
+
 Last updated: 2026-12-04 (**tol=0 reached on the whole corpus**, Debug AND Release: 1676/1676 pixel-identical, same 3 expected parse rejections; A9 text, JPEG and emoji all closed)
 
 ## Rules Snapshot

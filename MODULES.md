@@ -205,12 +205,20 @@ Source: crate `harfrust` 0.16.1.
 
   * **AAT** (`aat/{common,kern,kerx,layout,map,mod,morx,trak}.rs`, ~7,200 lines).
     The second shaping engine (`morx`/`kerx`/`kern`/`trak`), used by Apple system
-    fonts. **The read-fonts side is ported**: `tables/{aat,ltag,feat,ankr,trak,
-    kern,kerx,morx,mort}.hpp` read every table AAT needs, verified by
-    `harfrust_aat_tables_test` against Apple's documented sample data. **The
-    engine is not**: `apply_morx`, `apply_kerx`, `apply_kern` and `apply_trak`
-    are still always false, so a font whose only shaping is AAT shapes with the
-    OpenType path instead.
+    fonts. **Ported**: the read-fonts tables (`tables/{aat,ltag,feat,ankr,trak,
+    kern,kerx,morx,mort}.hpp`), the shared context and safe-to-break accelerators
+    (`aat/common`), the feature map (`aat/map`, `aat/morx`'s `compile_flags`), the
+    `morx` engine with all five subtable kinds, `kerx` with all five of its
+    formats, `kern` with all four, and `trak`. `apply_morx`/`apply_kerx`/
+    `apply_kern`/`apply_trak` are real planner decisions and run from the shaping
+    pipeline in the same order upstream uses.
+    **Not ported**: `mort` (the pre-`morx` engine). A `mort`-only font currently
+    falls through to GSUB. Also not ported: `DUMBER_SHAPER`, so a scripted
+    shaper's extra feature requests still reach the AAT map.
+    **Verification**: the tables against `harfrust_aat_tables_test`, and each
+    engine against a hand-built table in `harfrust_{morx,kerx,kern,trak}_test`,
+    because no corpus font carries a single AAT table. The engine is therefore
+    *unit-verified*, not corpus-verified.
   * **`ot/shaper/arabic_pua.rs`**: `nominal_glyph` remaps codepoints through a PUA
     table for legacy Windows symbol fonts (OS/2 page `0xB200`/`0xB300`). The port
     maps them directly, so such a font resolves glyphs differently.
