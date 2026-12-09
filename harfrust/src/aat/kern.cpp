@@ -518,7 +518,9 @@ bool apply_state_machine_kerning(AatApplyContext& c, const StateTable& subtable,
 
 bool apply_kern(const ShapePlan& plan, const LayoutData& layout, Scale scale, Buffer& buffer) {
     if (layout.aat == nullptr || layout.aat->kern_table() == nullptr) return false;
-    const auto& cache = *layout.aat->kern_cache();
+    const auto* kern_cache = layout.aat->kern_cache();
+    if (kern_cache == nullptr) return false;
+    const auto& cache = *kern_cache;
 
     AatApplyContext c(plan, layout, scale, buffer);
 

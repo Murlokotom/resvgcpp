@@ -56,6 +56,13 @@ public:
     /// Port of `ShaperFont::new`. `data` must outlive the font.
     explicit ShaperFont(std::span<const uint8_t> data, uint32_t index = 0);
 
+    /// Whether the font's directory parsed at all.
+    ///
+    /// Rust's `Font::new` fails outright for an unparsable file; the port keeps
+    /// the object but has nothing to read, so callers that need the distinction
+    /// (the equivalence probes) ask this.
+    [[nodiscard]] bool is_valid() const { return valid_; }
+
     /// Port of `ShaperFont::new(font)`.
     ///
     /// The interface (`lib.hpp`) passes a `Font`, which owns the bytes; this
@@ -121,7 +128,7 @@ public:
     ///
     /// The returned view points at this font, so it must not outlive it.
     [[nodiscard]] LayoutData layout() const {
-        return LayoutData{ot_.has_value() ? &*ot_ : nullptr,
+        return LayoutData{ot_.has_value() ? &*ot_ : &ot::EMPTY_OT_DATA,
                           aat_cache_.has_value() ? &aat_data_ : &aat::EMPTY_AAT_DATA,
                           units_per_em_, apply_trak_};
     }
@@ -130,6 +137,8 @@ private:
     std::span<const uint8_t> data_;
     read_fonts::tables::cmap::CmapSubtable cmap_;
     bool has_cmap_ = false;
+    /// Set when `FontRef::from_index` succeeded.
+    bool valid_ = false;
     read_fonts::tables::hmtx::GlyphMetricRecords h_metrics_;
     /// Port of `ShaperFont::glyph_metrics`: the scaled metrics of one glyph.
     std::optional<read_fonts::model::GlyphMetrics> glyph_metrics_;

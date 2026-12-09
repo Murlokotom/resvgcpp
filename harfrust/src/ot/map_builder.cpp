@@ -29,6 +29,9 @@ OtMapBuilder::OtMapBuilder(const LayoutData& layout, std::optional<Script> scrip
     const auto [script_tags, lang_tags] = tags_for_language(script, language);
 
     for (const auto kind : LAYOUT_TABLE_KINDS) {
+        // A font with no `ot` data at all (no GSUB, no GPOS and no GDEF) has
+        // nothing to select: `LayoutData::ot` is null and upstream's
+        // `OtData::default` answers "no layout table" for every kind.
         const LayoutTable* table = layout_.ot->layout_table(kind);
         if (table == nullptr) continue;
 

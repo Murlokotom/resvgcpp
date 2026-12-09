@@ -236,19 +236,23 @@ ShapePlan ShapePlanner::compile(const std::vector<Feature>& features) {
     // Port of `zero_marks`:
     //   script_zero_marks && (!apply_kerx || apply_gpos)
     //                      && (!apply_kern || !has_machine_kerning)
+    //
+    // The subtable list has to be materialised once: `subtables()` builds it on
+    // every call, so `begin()` and `end()` from two calls would point into two
+    // different temporaries.
+    const std::vector<read_fonts::tables::kern::Subtable> kern_subtables =
+        layout.aat != nullptr && layout.aat->kern().has_value()
+            ? layout.aat->kern()->subtables()
+            : std::vector<read_fonts::tables::kern::Subtable>{};
     const bool has_machine_kerning =
-        layout.aat != nullptr && layout.aat->kern().has_value() &&
-        std::any_of(layout.aat->kern()->subtables().begin(),
-                    layout.aat->kern()->subtables().end(),
+        std::any_of(kern_subtables.begin(), kern_subtables.end(),
                     [](const read_fonts::tables::kern::Subtable& s) { return s.format == 1; });
     plan.zero_marks = script_zero_marks && (!apply_kerx || apply_gpos) &&
                       (!apply_kern || !has_machine_kerning);
     plan.has_gpos_mark = apply_gpos && plan.ot_map.get_1_mask(Tag::from_bytes("mark")) != 0;
 
     const bool has_cross_kerning =
-        layout.aat != nullptr && layout.aat->kern().has_value() &&
-        std::any_of(layout.aat->kern()->subtables().begin(),
-                    layout.aat->kern()->subtables().end(),
+        std::any_of(kern_subtables.begin(), kern_subtables.end(),
                     [](const read_fonts::tables::kern::Subtable& s) {
                         return s.is_cross_stream();
                     });

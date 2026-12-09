@@ -99,4 +99,11 @@ private:
     std::vector<MarkSet> mark_sets_;
 };
 
+/// Port of `EMPTY_OT_DATA`: what a font with no GSUB, GPOS or GDEF sees.
+///
+/// Upstream's `LayoutData::ot` is always a value, so every caller dereferences it
+/// without a check; the port keeps that shape by pointing at this instance
+/// instead of at null.
+inline const OtData EMPTY_OT_DATA{};
+
 } // namespace harfrust::ot

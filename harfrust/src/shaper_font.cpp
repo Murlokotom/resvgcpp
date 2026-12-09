@@ -14,6 +14,7 @@ ShaperFont::ShaperFont(std::span<const uint8_t> data, uint32_t index) : data_(da
     const read_fonts::FontData font_data(data);
     const auto file = read_fonts::FontRef::from_index(font_data, index);
     if (!file.has_value()) return;
+    valid_ = true;
 
     // `cmap`: the shapers only ask "does this codepoint map", so the best
     // subtable is all that is needed.
@@ -90,6 +91,9 @@ ShaperFont::ShaperFont(std::span<const uint8_t> data, uint32_t index) : data_(da
                                table_data(read_fonts::types::Tag::new_tag("feat")), table_data(read_fonts::types::Tag::new_tag("ltag")),
                                num_glyphs, gsub_len, gdef_len);
             aat_data_.reset(&aat_cache_->tables());
+            // The lazy per-table caches (`kern`, `kerx`, `morx`) live on the
+            // `AatCache`, and `AatData` reaches them through this pointer.
+            aat_data_.set_cache(&*aat_cache_);
         }
     }
 }

@@ -132,7 +132,8 @@ bool read_multiple_subst(std::span<const uint8_t> data, CachedSubtable& out) {
 /// LigatureSet is a count and offsets to Ligature, Ligature is the resulting
 /// glyph, a component count (the whole sequence) and the ids after the first.
 
-bool read_ligature_subst(std::span<const uint8_t> data, CachedSubtable& out) {
+bool read_ligature_subst(std::span<const uint8_t> data, CachedSubtable& out,
+                         Budget& budget) {
     const auto format = Uints::at(data, 0, 1, 2);
     if (!format.has_value() || format->get(0).value() != 1) return false;
 
@@ -148,6 +149,10 @@ bool read_ligature_subst(std::span<const uint8_t> data, CachedSubtable& out) {
     if (out.coverage.is_none()) return false;
 
     const size_t n = count->get(0).value();
+    // Port of `charge_ligature_sets`: the set count, each set's length and each
+    // ligature's size come out of the build allowance *before* the walk, so a
+    // font cannot make this loop run unbounded.
+    if (!budget.work(n)) return false;
     const auto set_offsets = Uints::at(data, 6, n, 2);
     if (!set_offsets.has_value() && n != 0) return false;
 
@@ -160,6 +165,7 @@ bool read_ligature_subst(std::span<const uint8_t> data, CachedSubtable& out) {
         const auto lig_count = Uints::at(set_data, 0, 1, 2);
         if (!lig_count.has_value()) return false;
         const size_t m = lig_count->get(0).value();
+        if (!budget.work(m)) return false;
         const auto lig_offsets = Uints::at(set_data, 2, m, 2);
         if (!lig_offsets.has_value() && m != 0) return false;
 
@@ -883,11 +889,17 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
             const size_t at = ext_offset->get(0).value();
             if (at >= data.size()) continue;
             const auto inner = data.subspan(at);
-            if (real_type == 1) ok = read_single_subst(inner, subtable);
-            if (real_type == 2) ok = read_multiple_subst(inner, subtable);
-            if (real_type == 3) ok = read_alternate_subst(inner, subtable);
-            if (real_type == 4) ok = read_ligature_subst(inner, subtable);
-            if (real_type == 8) {
+            // The substitution readers must be gated on `is_subst` exactly like
+            // the positioning ones below: GPOS's extension type 4 is
+            // MarkBasePos, and reading it as a GSUB ligature walked a mark
+            // table's bytes as ligature sets (a 3.7 MB font never finished).
+            if (is_subst && real_type == 1) ok = read_single_subst(inner, subtable);
+            if (is_subst && real_type == 2) ok = read_multiple_subst(inner, subtable);
+            if (is_subst && real_type == 3) ok = read_alternate_subst(inner, subtable);
+            if (is_subst && real_type == 4) {
+                ok = read_ligature_subst(inner, subtable, budget);
+            }
+            if (is_subst && real_type == 8) {
                 ok = read_reverse_chain_subst(inner, subtable);
                 cached.is_reversed = true;
             }
@@ -904,7 +916,7 @@ std::optional<CachedLookup> build_lookup(const LayoutTable& table, size_t index,
         } else if (is_subst && lookup->lookup_type == 3) {
             ok = read_alternate_subst(data, subtable);
         } else if (is_subst && lookup->lookup_type == 4) {
-            ok = read_ligature_subst(data, subtable);
+            ok = read_ligature_subst(data, subtable, budget);
         } else if (is_subst && lookup->lookup_type == 8) {
             ok = read_reverse_chain_subst(data, subtable);
         } else if (!is_subst && lookup->lookup_type == 1) {
