@@ -107,18 +107,23 @@ std::optional<tiny_skia_path::NonZeroRect> get_clip_rect(const svgtree::Node& no
     return tiny_skia_path::NonZeroRect::from_xywh(x, y, w, h);
 }
 
+// Port of converter.rs `SvgNode::convert_user_length(aid, state, def)`: the
+// attribute is read when present, and `def` is used when it is missing or
+// unparseable. That "always return a value" semantics is why the `use` element's
+// size slot is filled even for an invalid `width`/`height`.
+float svg_size_length(const svgtree::Node& node, svgtree::AId aid, svgtypes::Length def,
+                      const converter::State& state) {
+    if (auto a = node.attribute(aid)) {
+        auto l = svgtypes::length_from_str(*a);
+        if (l.is_ok()) return units::convert_user_length(l.unwrap(), node, aid, state);
+    }
+    return units::convert_user_length(def, node, aid, state);
+}
+
 // Port of use_node.rs svg_size.
 std::pair<float, float> svg_size(const svgtree::Node& node, const converter::State& state) {
-    // Rust: node.convert_user_length(aid, state, def) - reads the node attribute
-    // (parsed as a Length) and falls back to the default value.
     auto conv = [&node, &state](svgtree::AId aid, svgtypes::Length def) -> float {
-        if (auto a = node.attribute(aid)) {
-            auto l = svgtypes::length_from_str(*a);
-            if (l.is_ok()) {
-                return units::convert_user_length(l.unwrap(), node, aid, state);
-            }
-        }
-        return units::convert_user_length(def, node, aid, state);
+        return svg_size_length(node, aid, def, state);
     };
     float w = conv(svgtree::AId::Width, svgtypes::Length::new_(100.0, svgtypes::LengthUnit::Percent));
     float h = conv(svgtree::AId::Height, svgtypes::Length::new_(100.0, svgtypes::LengthUnit::Percent));
@@ -135,15 +140,7 @@ std::pair<float, float> symbol_size(const svgtree::Node& use_node, const svgtree
     const svgtypes::Length def = svgtypes::Length::new_(100.0, svgtypes::LengthUnit::Percent);
     auto length = [&](svgtree::AId aid) {
         const svgtree::Node& node = use_node.has_attribute(aid) ? use_node : symbol;
-        // Rust: node.convert_user_length(aid, state, def) - reads the node
-        // attribute (parsed as a Length) and falls back to the default value.
-        if (auto a = node.attribute(aid)) {
-            auto l = svgtypes::length_from_str(*a);
-            if (l.is_ok()) {
-                return units::convert_user_length(l.unwrap(), node, aid, state);
-            }
-        }
-        return units::convert_user_length(def, node, aid, state);
+        return svg_size_length(node, aid, def, state);
     };
     return {length(svgtree::AId::Width), length(svgtree::AId::Height)};
 }
@@ -307,26 +304,15 @@ void convert_impl(const svgtree::Node& node, const converter::State& state,
             // other set `height`, we have to ignore the first `width`.
             use_state.use_size = {std::nullopt, std::nullopt};
 
-            // Width and height can be set independently.
-            // Rust: node.convert_user_length(AId::Width, &use_state, def) -
-            // reads the node attribute and falls back to the default.
+            // Width and height can be set independently. Rust's
+            // `convert_user_length(aid, &use_state, def)` reads the attribute and
+            // falls back to `def` when it is missing or unparseable, so the slot is
+            // filled either way.
             if (node.has_attribute(svgtree::AId::Width)) {
-                if (auto a = node.attribute(svgtree::AId::Width)) {
-                    auto l = svgtypes::length_from_str(*a);
-                    if (l.is_ok()) {
-                        use_state.use_size.first = units::convert_user_length(
-                            l.unwrap(), node, svgtree::AId::Width, use_state);
-                    }
-                }
+                use_state.use_size.first = svg_size_length(node, svgtree::AId::Width, def, use_state);
             }
             if (node.has_attribute(svgtree::AId::Height)) {
-                if (auto a = node.attribute(svgtree::AId::Height)) {
-                    auto l = svgtypes::length_from_str(*a);
-                    if (l.is_ok()) {
-                        use_state.use_size.second = units::convert_user_length(
-                            l.unwrap(), node, svgtree::AId::Height, use_state);
-                    }
-                }
+                use_state.use_size.second = svg_size_length(node, svgtree::AId::Height, def, use_state);
             }
         }
 

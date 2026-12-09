@@ -79,6 +79,9 @@ struct ColorSpace {
 struct DecoderOptions {
     size_t max_width = 1 << 14;
     size_t max_height = 1 << 14;
+    /// Port of `max_scans`: the artificial cap on progressive scans, which exists
+    /// to stop a deliberately corrupt stream from looping. Rust's default is 100.
+    size_t max_scans = 100;
     /// Whether the decoder should reject invalid images instead of tolerating them.
     bool strict_mode_flag = false;
     /// Requested output colourspace. `Unknown` means "use the input colourspace".
@@ -97,6 +100,14 @@ struct DecoderOptions {
     size_t max_width_get() const { return max_width; }
     /// Port of `DecoderOptions::max_height`.
     size_t max_height_get() const { return max_height; }
+    /// Port of `DecoderOptions::jpeg_get_max_scans`.
+    size_t jpeg_get_max_scans() const { return max_scans; }
+    /// Port of `DecoderOptions::jpeg_set_max_scans`.
+    DecoderOptions jpeg_set_max_scans(size_t scans) const {
+        DecoderOptions o = *this;
+        o.max_scans = scans;
+        return o;
+    }
     /// Port of `DecoderOptions::strict_mode`.
     bool strict_mode() const { return strict_mode_flag; }
     /// Port of `DecoderOptions::jpeg_get_out_colorspace`.

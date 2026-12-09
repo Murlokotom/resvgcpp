@@ -120,6 +120,10 @@ void AatMapBuilder::add_feature(const AatData& aat, const Feature& feature) {
 
 void AatMapBuilder::compile(const AatData& aat, AatMap& m,
                             const std::function<void(const FeatureInfo&)>& compile_flags) {
+    // Upstream passes `aat` down to `morx::compile_flags(aat, self, m)`. The C++
+    // caller closes over the same `AatData` in the callback, so the parameter is
+    // kept for signature parity with Rust and otherwise unused here.
+    (void)aat;
     std::vector<FeatureEvent> feature_events;
     for (const FeatureRange& feature : features) {
         if (feature.start == feature.end) continue;

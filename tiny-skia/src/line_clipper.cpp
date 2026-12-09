@@ -7,8 +7,8 @@
 
 namespace tiny_skia::line_clipper {
 
-static bool is_between_unsorted(float value, float limit0, float limit1) {
-    if (limit0 < limit1) return limit0 <= value && value <= limit1;
+// Used only by the `assert`s below, which NDEBUG removes, so it must be marked.
+[[maybe_unused]] static bool is_between_unsorted(float value, float limit0, float limit1) {    if (limit0 < limit1) return limit0 <= value && value <= limit1;
     return limit1 <= value && value <= limit0;
 }
 

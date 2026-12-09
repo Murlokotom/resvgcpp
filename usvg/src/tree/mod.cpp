@@ -561,9 +561,8 @@ static void loop_over_paint_servers(const Group& parent, std::vector<const Paint
         std::vector<const Group*> subroots;
         if (auto g = std::get_if<std::shared_ptr<Group>>(&node.v)) {
             if (*g) group_subroots(**g, subroots);
-        } else if (auto p = std::get_if<std::shared_ptr<Path>>(&node.v)) {
-            // Path has no subroots.
         }
+        // A Path contributes no subroots, so there is no second branch.
         for (const Group* subroot : subroots) loop_over_paint_servers(*subroot, out);
     }
 }

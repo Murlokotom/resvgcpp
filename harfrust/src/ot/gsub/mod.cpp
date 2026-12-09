@@ -19,13 +19,6 @@ namespace harfrust::ot {
 
 namespace {
 
-/// The lookup budget a real caller derives from the table size.
-Budget budget_of(const LayoutTable& table) {
-    return Budget::for_table_bytes(table.data().size());
-}
-
-
-
 /// Port of `set_glyph_props<SET_DIGEST>`.
 template <bool SET_DIGEST>
 void set_glyph_props(const OtData* ot, Buffer& buffer) {

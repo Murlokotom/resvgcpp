@@ -111,16 +111,6 @@ std::optional<Opacity> attribute_opacity(const svgtree::Node& node, svgtree::AId
     return std::nullopt;
 }
 
-// FromValue for svgtypes::AspectRatio.
-std::optional<svgtypes::AspectRatio> attribute_aspect_ratio(const svgtree::Node& node,
-                                                            svgtree::AId aid) {
-    auto v = node.attribute(aid);
-    if (!v) return std::nullopt;
-    auto a = svgtypes::aspect_ratio_from_str(*v);
-    if (!a.is_ok()) return std::nullopt;
-    return a.unwrap();
-}
-
 // FromValue for SvgNode (FuncIRI / IRI resolution).
 svgtree::Node attribute_node(const svgtree::Node& node, svgtree::AId aid) {
     auto v = node.attribute(aid);
@@ -137,17 +127,6 @@ svgtree::Node attribute_node(const svgtree::Node& node, svgtree::AId aid) {
         id = iri.unwrap().value;
     }
     return node.document()->element_by_id(id);
-}
-
-// Port of converter.rs SvgNode::convert_length.
-float node_convert_length(const svgtree::Node& node, svgtree::AId aid, usvg::Units units,
-                          const converter::State& state, svgtypes::Length def) {
-    svgtypes::Length length = def;
-    if (auto a = node.attribute(aid)) {
-        auto l = svgtypes::length_from_str(*a);
-        if (l.is_ok()) length = l.unwrap();
-    }
-    return usvg::parser::units::convert_length(length, node, aid, units, state);
 }
 
 // Port of filter.rs convert_rect.

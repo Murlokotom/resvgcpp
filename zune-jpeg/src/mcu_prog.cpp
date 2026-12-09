@@ -375,6 +375,12 @@ std::optional<bool> decode_mcu_ycbcr_progressive(JpegDecoder& d, uint8_t* pixels
             }
             marker = *next;
             ++seen_scans;
+            if (seen_scans > d.options.jpeg_get_max_scans()) {
+                set_err(err, DecodeErrors::format(
+                                  "Too many scans, exceeded limit of " +
+                                  std::to_string(d.options.jpeg_get_max_scans())));
+                return std::nullopt;
+            }
             stream.reset();
             continue;
         }

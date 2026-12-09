@@ -166,10 +166,13 @@ void color_convert_cymk_to_rgb(size_t num_components,
     }
 }
 
-/// Port of `color_convert_ycbcr`.
+/// Port of `color_convert_ycbcr`. `out_len` is the size of `output`; Rust passes
+/// a slice and derives the length from it, this port passes the pointer plus the
+/// length, and converts exactly one row, so the length is not read.
 void color_convert_ycbcr(const std::array<const int16_t*, WORKER_MAX_COMPONENTS>& mcu, size_t width,
                          size_t padded_width, const zune_core::ColorSpace& output_colorspace,
                          ColorConvert16Ptr color_convert_16, uint8_t* output, size_t out_len) {
+    (void)out_len;
     const size_t num_components = output_colorspace.num_components();
     const size_t stride = width * num_components;
     uint8_t temp[64] = {0};

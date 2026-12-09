@@ -467,8 +467,6 @@ static void repeat_x1(Pipeline* p) {
 
 // Blend helpers: operate on premultiplied components
 static void clear_stage(Pipeline* p) { p->r=f32x8_default(); p->g=f32x8_default(); p->b=f32x8_default(); p->a=f32x8_default(); next_stage(p); }
-static void source_stage(Pipeline* p) { /* r,g,b,a already src */ next_stage(p); }
-static void destination_stage(Pipeline* p) { p->r=p->dr; p->g=p->dg; p->b=p->db; p->a=p->da; next_stage(p); }
 static void source_over(Pipeline* p) { auto ia=inv(p->a); p->r=mad(p->dr, ia, p->r); p->g=mad(p->dg, ia, p->g); p->b=mad(p->db, ia, p->b); p->a=mad(p->da, ia, p->a); next_stage(p); }
 static void destination_over(Pipeline* p) { auto ida=inv(p->da); p->r=mad(p->r, ida, p->dr); p->g=mad(p->g, ida, p->dg); p->b=mad(p->b, ida, p->db); p->a=mad(p->a, ida, p->da); next_stage(p); }
 static void source_in(Pipeline* p) { auto da=p->da; p->r=p->r*da; p->g=p->g*da; p->b=p->b*da; p->a=p->a*da; next_stage(p); }

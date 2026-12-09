@@ -10,9 +10,9 @@
 
 using namespace tiny_skia_path;
 
-static PathSegment new_move_to(float x, float y) { return PathSegment::MoveTo(Point::from_xy(x, y)); }
-static PathSegment new_line_to(float x, float y) { return PathSegment::LineTo(Point::from_xy(x, y)); }
-static PathSegment new_close() { return PathSegment{PathSegment::Kind::Close, {}, {}, {}}; }
+[[maybe_unused]] static PathSegment new_move_to(float x, float y) { return PathSegment::MoveTo(Point::from_xy(x, y)); }
+[[maybe_unused]] static PathSegment new_line_to(float x, float y) { return PathSegment::LineTo(Point::from_xy(x, y)); }
+[[maybe_unused]] static PathSegment new_close() { return PathSegment{PathSegment::Kind::Close, {}, {}, {}}; }
 
 static float f32_from_bits(uint32_t v) { return std::bit_cast<float>(v); }
 

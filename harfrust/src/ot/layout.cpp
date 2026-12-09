@@ -24,11 +24,6 @@ read_fonts::types::Tag tag_at(std::span<const uint8_t> d, size_t at) {
                                   (uint32_t(d[at + 2]) << 8) | uint32_t(d[at + 3])};
 }
 
-std::optional<std::span<const uint8_t>> slice_at(std::span<const uint8_t> d, size_t at) {
-    if (at > d.size()) return std::nullopt;
-    return d.subspan(at);
-}
-
 } // namespace
 
 LayoutTable LayoutTable::new_(std::span<const uint8_t> data) {

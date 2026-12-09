@@ -34,21 +34,6 @@ std::optional<usvg::SpreadMethod> parse_spread_method_value(std::string_view val
     return std::nullopt;
 }
 
-// FromValue for Transform: invalid transform falls back to identity.
-std::optional<usvg::Transform> parse_transform_value(std::string_view value) {
-    auto ts = svgtypes::transform_from_str(value);
-    if (!ts.is_ok()) return std::nullopt;
-    const auto& t = ts.unwrap();
-    usvg::Transform out = usvg::Transform::from_row(
-        static_cast<float>(t.a), static_cast<float>(t.b), static_cast<float>(t.c),
-        static_cast<float>(t.d), static_cast<float>(t.e), static_cast<float>(t.f));
-    if (!std::isfinite(out.sx) || !std::isfinite(out.kx) || !std::isfinite(out.ky) ||
-        !std::isfinite(out.sy) || !std::isfinite(out.tx) || !std::isfinite(out.ty)) {
-        return usvg::Transform::identity();
-    }
-    return out;
-}
-
 bool is_valid_transform_value(std::string_view value) {
     auto ts = svgtypes::transform_from_str(value);
     if (!ts.is_ok()) return false;

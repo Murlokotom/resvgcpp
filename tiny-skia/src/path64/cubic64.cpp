@@ -110,7 +110,11 @@ size_t Cubic64::search_roots(size_t extrema, double axis_intercept, SearchAxis x
     extrema += 1;
     extreme_ts[extrema] = 1.0;
     assert(extrema < 6);
-    std::sort(extreme_ts, extreme_ts + extrema, [](double a, double b){ return a < b; });
+    // Port of `extreme_ts[0..extrema].sort_by(cmp_f64)`: the exclusive end is
+    // `extrema`, so the trailing 1.0 is not part of the sort either.
+    std::sort(extreme_ts, extreme_ts + extrema, [](const double& a, const double& b) {
+        return cmp_f64(a, b) < 0;
+    });
     size_t valid_count = 0;
     size_t index = 0;
     while (index < extrema) {

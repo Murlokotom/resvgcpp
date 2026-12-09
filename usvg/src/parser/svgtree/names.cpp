@@ -126,6 +126,7 @@ std::string_view eid_to_str(EId id) {
         case EId::TextPath: return "textPath";
         case EId::Tref: return "tref";
         case EId::Tspan: return "tspan";
+        case EId::Use: return "use";
     }
     return "";
 }
@@ -561,6 +562,7 @@ std::string_view aid_to_str(AId id) {
         case AId::Y1: return "y1";
         case AId::Y2: return "y2";
         case AId::YChannelSelector: return "yChannelSelector";
+        case AId::Z: return "z";
     }
     return "";
 }

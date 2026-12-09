@@ -97,6 +97,7 @@ Buffers assign_buffers(const std::vector<Step>& steps, const std::vector<IntRect
 
         for (size_t i = reads_start; i < end; i += 1) {
             const ImageId read = reads[i];
+            (void)read;  // read only by the assert, which NDEBUG drops
             assert((assigned[read.value].has_value() || !written[read.value]) &&
                    "an image is read before it is written");
         }

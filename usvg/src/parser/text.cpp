@@ -43,14 +43,6 @@ size_t codepoint_count(std::string_view text) {
     return count;
 }
 
-// The byte length of a UTF-8 encoded codepoint (`char::len_utf8`).
-size_t char_len_utf8(uint32_t c) {
-    if (c < 0x80) return 1;
-    if (c < 0x800) return 2;
-    if (c < 0x10000) return 3;
-    return 4;
-}
-
 // Port of `value.parse::<svgtypes::Number>()`.
 std::optional<double> parse_number(std::string_view value) {
     const auto res = svgtypes::Number::from_str(value);

@@ -298,6 +298,9 @@ struct VLineAntiHairBlitter final : AntiHairBlitter {
     Blitter* blitter = nullptr;
     explicit VLineAntiHairBlitter(Blitter* b) : blitter(b) {}
     FDot16 draw_cap(uint32_t y, FDot16 fx, FDot16 dx, int32_t mod64) override {
+        // Rust `VLineAntiHairBlitter::draw_cap` has no `dx` argument; this
+        // parameter only keeps the virtual signature uniform across blitters.
+        (void)dx;
         assert(dx == 0); fx += fdot16::HALF; fx = std::max(0, fx);
         uint32_t x = static_cast<uint32_t>(fx >> 16);
         uint8_t a = i32_to_alpha(fx >> 8);
@@ -308,6 +311,8 @@ struct VLineAntiHairBlitter final : AntiHairBlitter {
         return fx - fdot16::HALF;
     }
     FDot16 draw_line(uint32_t y, uint32_t stop_y, FDot16 fx, FDot16 dx) override {
+        // As in `draw_cap`, the Rust vertical blitter's `draw_line` takes no `dx`.
+        (void)dx;
         assert(dx == 0);
         auto height = LengthU32::new_(stop_y - y);
         if (!height) return fx;

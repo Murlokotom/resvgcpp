@@ -7,9 +7,16 @@
 namespace filtra::cpu {
 
 PixmapMut PixmapMut::from_data(std::span<uint8_t> data, uint32_t width, uint32_t height) {
-    const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+    // Port of `from_data`'s checked multiply: an overflowing size is a caller
+    // bug and must fail the assertion rather than wrap to a small length.
+    const size_t w = size_t(width);
+    const size_t h = size_t(height);
+    const bool has_pixels = h == 0 || w <= SIZE_MAX / h;
+    const size_t pixels = has_pixels ? w * h : 0;
+    const bool has_bytes = !has_pixels || pixels <= SIZE_MAX / 4;
+    [[maybe_unused]] const size_t len = has_bytes ? pixels * 4 : SIZE_MAX;
 
-    assert(data.size() == pixels * 4 && "the data length doesn't match the size");
+    assert(data.size() == len && "the data length doesn't match the size");
 
     return PixmapMut{width, height, data};
 }

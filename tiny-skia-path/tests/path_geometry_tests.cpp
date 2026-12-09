@@ -8,7 +8,7 @@ using namespace tiny_skia_path;
 using namespace tiny_skia_path::path_geometry;
 
 static void eval_cubic_at_1() {
-    Point src[4] = {
+    [[maybe_unused]] Point src[4] = {
         Point::from_xy(30.0f, 40.0f),
         Point::from_xy(30.0f, 40.0f),
         Point::from_xy(171.0f, 45.0f),
@@ -28,7 +28,7 @@ static void find_cubic_max_curvature_1() {
     };
 
     NormalizedF32 t_values[3] = {*NormalizedF32::new_(0.0f), *NormalizedF32::new_(0.0f), *NormalizedF32::new_(0.0f)};
-    size_t n = find_cubic_max_curvature(src, t_values);
+    [[maybe_unused]] size_t n = find_cubic_max_curvature(src, t_values);
 
     assert(n == 3);
     assert(t_values[0] == *NormalizedF32::new_(0.0f));

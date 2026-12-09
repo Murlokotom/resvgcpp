@@ -37,17 +37,6 @@ kurbo::CubicBez kurbo_cubic(const CubicPts& c) {
                                  kurbo::Point::new_(c.p3x, c.p3y));
 }
 
-CubicPts quad_raise(double p0x, double p0y, double p1x, double p1y, double p2x, double p2y) {
-    CubicPts c;
-    c.p0x = p0x; c.p0y = p0y;
-    c.p1x = p0x + (p1x - p0x) * (2.0 / 3.0);
-    c.p1y = p0y + (p1y - p0y) * (2.0 / 3.0);
-    c.p2x = p2x + (p1x - p2x) * (2.0 / 3.0);
-    c.p2y = p2y + (p1y - p2y) * (2.0 / 3.0);
-    c.p3x = p2x; c.p3y = p2y;
-    return c;
-}
-
 // Port of kurbo::CubicBez::arclen (approx, tolerance in kurbo units).
 // Uses Gauss-Legendre 5th-order quadrature of the derivative magnitude, refined
 // via subdivision until segments converge, matching kurbo's arclen approach.
