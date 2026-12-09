@@ -133,6 +133,9 @@ struct OtShaper {
 /// The shapers the port has ported. Each is declared here and defined in the
 /// file named after its Rust source.
 extern const OtShaper DEFAULT_SHAPER;
+/// Port of `DUMBER_SHAPER`: the default shaper without mark zeroing or fallback
+/// positioning, used when an AAT table does the work instead.
+extern const OtShaper DUMBER_SHAPER;
 extern const OtShaper HEBREW_SHAPER;
 extern const OtShaper HANGUL_SHAPER;
 extern const OtShaper THAI_SHAPER;

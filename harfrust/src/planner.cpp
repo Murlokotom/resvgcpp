@@ -75,12 +75,10 @@ ShapePlanner::ShapePlanner(const LayoutData& layout_, Direction direction_,
     apply_morx = has_morx_or_mort &&
                  (is_horizontal(direction_) || layout_.ot == nullptr ||
                   layout_.ot->gsub() == nullptr);
-    // Port of HarfBuzz issue 1528 would swap in `DUMBER_SHAPER` here - a shaper
-    // with no `collect_features`/`override_features` hooks - so a scripted
-    // shaper does not ask for features the AAT machine already handled. The port
-    // has no `DUMBER_SHAPER` clone; the effect is that a scripted shaper's extra
-    // feature requests still reach the AAT map, which can enable chains the
-    // reference would not. Recorded rather than silently dropped.
+    // Port of HarfBuzz issue 1528: when an AAT table runs, swap in a shaper with
+    // no `collect_features`/`override_features` hooks, so a scripted shaper does
+    // not ask for features the AAT machine already handled.
+    if (apply_morx && shaper != &ot::DEFAULT_SHAPER) shaper = &ot::DUMBER_SHAPER;
 }
 
 void ShapePlanner::collect_features(const std::vector<Feature>& user_features) {

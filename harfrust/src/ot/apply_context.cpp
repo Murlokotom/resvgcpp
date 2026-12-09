@@ -46,7 +46,9 @@ bool ApplyContext::set_glyph_class(uint32_t glyph_id, uint16_t class_guess, bool
 
     if (component) props |= glyph_props::MULTIPLIED;
 
-    const bool has_glyph_classes = layout.ot->has_glyph_classes();
+    // A font without GSUB/GPOS/GDEF carries `EMPTY_OT_DATA`, whose
+    // `has_glyph_classes()` is false; a hand-built `LayoutData` may hold null.
+    const bool has_glyph_classes = layout.ot != nullptr && layout.ot->has_glyph_classes();
 
     if (has_glyph_classes) {
         props &= glyph_props::PRESERVE;
