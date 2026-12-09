@@ -158,10 +158,13 @@ void apply_simple_kerning(AatApplyContext& c, const Subtable& subtable, const Si
     const U32Set& first_set = *c.first_set;
     const U32Set& second_set = *c.second_set;
 
+    // Absolute indices, as upstream's `info.get(i)` is: `cur()` offsets them by
+    // the cursor, which a previous pass leaves at the run's end.
     size_t i = 0;
     ot::SkippingIterator iter(ctx, false, ot::MatchFn{});
     while (i < buf.len()) {
-        const auto* info_i = buf.cur(i);
+        const auto* infos = &buf.glyph_infos();
+        const auto* info_i = i < infos->size() ? &(*infos)[i] : nullptr;
         if (info_i == nullptr || (info_i->mask & c.plan->kern_mask) == 0) {
             ++i;
             continue;
@@ -176,8 +179,9 @@ void apply_simple_kerning(AatApplyContext& c, const Subtable& subtable, const Si
         }
         const size_t j = iter.index();
 
-        const auto* first = buf.cur(i);
-        const auto* second = buf.cur(j);
+        const auto* current = &buf.glyph_infos();
+        const auto* first = i < current->size() ? &(*current)[i] : nullptr;
+        const auto* second = j < current->size() ? &(*current)[j] : nullptr;
         if (first == nullptr || second == nullptr) {
             i = j;
             continue;
@@ -195,8 +199,8 @@ void apply_simple_kerning(AatApplyContext& c, const Subtable& subtable, const Si
         }
 
         if (kern != 0) {
-            apply_pair_kerning(buf.glyph_positions_mut(), i, j, kern, horizontal, cross_stream,
-                               scale);
+            auto& positions = buf.glyph_positions_mut();
+            apply_pair_kerning(positions, i, j, kern, horizontal, cross_stream, scale);
             if (cross_stream) {
                 buf.or_scratch_flags(Buffer::SCRATCH_FLAG_HAS_GPOS_ATTACHMENT);
             }
@@ -716,6 +720,7 @@ bool apply_kerx(const ShapePlan& plan, const LayoutData& layout, Scale scale, Bu
     }
 
     if (c.buffer_is_reversed) c.reverse_buffer();
+
 
     if (seen_cross_stream &&
         (buffer.scratch_flags() & Buffer::SCRATCH_FLAG_HAS_GPOS_ATTACHMENT) != 0) {

@@ -70,6 +70,7 @@ set(_harfrust_ported_sources
   src/ot/apply.cpp
   src/ot/apply_context.cpp
   src/ot/passes.cpp
+  src/ot/lookup/cache.cpp
   src/ot/lookup/mod.cpp
   src/ot/lookup/build.cpp
   src/ot/lookup/gsub.cpp

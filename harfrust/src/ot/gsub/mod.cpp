@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "ot/lookup/cache.hpp"
 #include "ot/passes.hpp"
 #include "ot/shaper/mod.hpp"
 #include "plan.hpp"
@@ -23,32 +24,7 @@ Budget budget_of(const LayoutTable& table) {
     return Budget::for_table_bytes(table.data().size());
 }
 
-/// Port of `LookupCache`: every lookup of one table, built at most once.
-///
-/// Upstream stores `Vec<Once<Option<Box<CachedLookupRef>>>>`; the port keeps the
-/// same laziness in a map because a lookup index need not be dense here and the
-/// only cost that matters is "do not rebuild it per application".
-class LookupCache {
-public:
-    explicit LookupCache(const LayoutTable& table, bool is_subst)
-        : table_(&table), is_subst_(is_subst) {}
 
-    /// Port of `LookupCache::get`.
-    [[nodiscard]] const CachedLookup* get(uint16_t index) {
-        const auto it = cache_.find(index);
-        if (it != cache_.end()) return it->second ? &*it->second : nullptr;
-        Budget budget = Budget::for_table_bytes(table_->data().size());
-        auto built = build_lookup(*table_, index, is_subst_, budget);
-        auto& slot = cache_[index];
-        slot = std::move(built);
-        return slot ? &*slot : nullptr;
-    }
-
-private:
-    const LayoutTable* table_ = nullptr;
-    bool is_subst_ = false;
-    std::unordered_map<uint16_t, std::optional<CachedLookup>> cache_;
-};
 
 /// Port of `set_glyph_props<SET_DIGEST>`.
 template <bool SET_DIGEST>
@@ -111,7 +87,8 @@ void apply_layout_table(const ShapePlan& plan, const ShaperFont& font, Buffer& b
         return;
     }
 
-    LookupCache lookups(*table, true);
+    LookupCache& lookups = font.gsub_lookups();
+    lookups.bind(table, true);
     for (size_t stage_index = 0;
          stage_index < plan.ot_map.stages(ot::LayoutTableKind::Gsub).size(); ++stage_index) {
         const auto [begin, end] =
@@ -156,8 +133,8 @@ void position(const ShapePlan& plan, const ShaperFont& font, Buffer& buffer) {
     ctx.table = table;
     ctx.is_subst = false;
 
-    std::optional<LookupCache> gpos_lookups;
-    if (table != nullptr) gpos_lookups.emplace(*table, false);
+    LookupCache& gpos_lookups = font.gpos_lookups();
+    gpos_lookups.bind(table, false);
     for (size_t stage_index = 0;
          stage_index < plan.ot_map.stages(ot::LayoutTableKind::Gpos).size(); ++stage_index) {
         if (table != nullptr) {
@@ -166,7 +143,7 @@ void position(const ShapePlan& plan, const ShaperFont& font, Buffer& buffer) {
             for (size_t li = begin; li < end; ++li) {
                 const LookupMap& lookup_map = plan.ot_map.lookup(ot::LayoutTableKind::Gpos, li);
 
-                const CachedLookup* lookup = gpos_lookups->get(lookup_map.index);
+                const CachedLookup* lookup = gpos_lookups.get(lookup_map.index);
                 if (lookup == nullptr) continue;
 
                 if (lookup->digest.may_intersect(buffer.digest) ||

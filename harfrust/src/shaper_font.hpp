@@ -17,6 +17,7 @@
 #include "font_data.hpp"
 #include "model/glyph_metrics.hpp"
 #include "aat/mod.hpp"
+#include "ot/lookup/cache.hpp"
 #include "ot/data.hpp"
 #include "scale.hpp"
 #include "tables/cmap.hpp"
@@ -119,6 +120,10 @@ public:
     /// Port of `units_per_em`.
     [[nodiscard]] virtual uint16_t units_per_em() const { return units_per_em_; }
 
+    /// Port of `OtCache`'s two lookup caches, as the apply pass sees them.
+    [[nodiscard]] ot::LookupCache& gsub_lookups() const { return gsub_lookups_; }
+    [[nodiscard]] ot::LookupCache& gpos_lookups() const { return gpos_lookups_; }
+
     /// Port of `ShaperFont::scale`. `Scale::default()` is identity, since
     /// `harfrust` shapes in font units; the accessor exists because the Arabic
     /// stretch pass reads the sign of its x scale.
@@ -157,6 +162,10 @@ private:
     aat::AatData aat_data_;
     /// Port of `ShaperFont::apply_trak`.
     bool apply_trak_ = false;
+    /// Port of `OtCache::gsub` / `OtCache::gpos`: the parsed lookups, kept for the
+    /// font's lifetime so a run does not re-parse them.
+    mutable ot::LookupCache gsub_lookups_;
+    mutable ot::LookupCache gpos_lookups_;
     uint16_t units_per_em_ = 1000;
 
     /// Port of `symbol_font_page`: the OS/2 `fsSelection` high byte, but only
