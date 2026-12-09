@@ -189,6 +189,7 @@ bool apply_parsed_rule(ApplyContext& ctx, const ParsedRule& rule, const MatchFn&
 
 
 bool CachedSubtable::apply_chain_rules(ApplyContext& ctx, uint32_t index) const {
+    const ChainContextRules& chain_rules = payload_as<ChainContextRules>();
     if (index >= chain_rules.rule_sets.size()) return false;
 
     // The matchers compare a rule value against a glyph id, or against the
@@ -224,6 +225,7 @@ bool CachedSubtable::apply_chain_rules(ApplyContext& ctx, uint32_t index) const 
 
 
 bool CachedSubtable::apply_chain_coverage(ApplyContext& ctx, uint32_t /*index*/) const {
+    const ChainContextCoverage& chain_coverage = payload_as<ChainContextCoverage>();
     const auto& sub = chain_coverage;
 
     // The matcher looks the coverage up by the value, which here is the index

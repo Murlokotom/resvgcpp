@@ -19,11 +19,11 @@ bool CachedSubtable::apply(ApplyContext& ctx, uint32_t index) const {
         case SubtableKind::SingleSubst1: {
             const GlyphInfo* cur = ctx.buffer->cur(0);
             if (!cur) return false;
-            ctx.replace_glyph(single1.apply(cur->glyph_id));
+            ctx.replace_glyph(payload_as<SingleSubst1>().apply(cur->glyph_id));
             return true;
         }
         case SubtableKind::SingleSubst2: {
-            const auto glyph = single2.apply(index);
+            const auto glyph = payload_as<SingleSubst2>().apply(index);
             if (!glyph.has_value()) return false;
             ctx.replace_glyph(*glyph);
             return true;

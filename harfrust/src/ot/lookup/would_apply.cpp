@@ -27,8 +27,8 @@ bool subtable_would_apply(const CachedSubtable& subtable, const WouldApplyContex
             if (ctx.glyphs.empty()) return false;
             const auto index = coverage.get(ctx.glyphs[0]);
             if (!index.has_value()) return false;
-            if (size_t(*index) >= subtable.ligature.sets.size()) return false;
-            const auto& set = subtable.ligature.sets[*index];
+            if (size_t(*index) >= subtable.payload_as<LigatureSubst>().sets.size()) return false;
+            const auto& set = subtable.payload_as<LigatureSubst>().sets[*index];
             if (!ctx.charge(set.size())) return false;
             for (const Ligature& lig : set) {
                 if (ctx.glyphs.size() != lig.components.size() + 1) continue;

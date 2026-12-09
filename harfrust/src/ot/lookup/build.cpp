@@ -25,8 +25,8 @@ bool read_single_subst(std::span<const uint8_t> data, CachedSubtable& out) {
             if (!coverage_offset.has_value() || !delta.has_value()) return false;
             const size_t cov_at = coverage_offset->get(0).value();
             if (cov_at >= data.size()) return false;
-            out.kind = SubtableKind::SingleSubst1;
-            out.single1.delta = static_cast<int16_t>(delta->get(0).value());
+            out.set_payload<SingleSubst1>(SubtableKind::SingleSubst1);
+            out.payload_as<SingleSubst1>().delta = static_cast<int16_t>(delta->get(0).value());
             out.coverage = Coverage::new_(data.subspan(cov_at));
             return !out.coverage.is_none();
         }
@@ -37,17 +37,17 @@ bool read_single_subst(std::span<const uint8_t> data, CachedSubtable& out) {
             if (!coverage_offset.has_value() || !count.has_value()) return false;
             const size_t cov_at = coverage_offset->get(0).value();
             if (cov_at >= data.size()) return false;
-            out.kind = SubtableKind::SingleSubst2;
+            out.set_payload<SingleSubst2>(SubtableKind::SingleSubst2);
             out.coverage = Coverage::new_(data.subspan(cov_at));
             if (out.coverage.is_none()) return false;
 
             const size_t n = count->get(0).value();
             const auto subs = Uints::at(data, 6, n, 2);
             if (!subs.has_value()) return false;
-            out.single2.substitutes.clear();
-            out.single2.substitutes.reserve(n);
+            out.payload_as<SingleSubst2>().substitutes.clear();
+            out.payload_as<SingleSubst2>().substitutes.reserve(n);
             for (size_t i = 0; i < n; ++i) {
-                out.single2.substitutes.push_back(uint16_t(subs->get(i).value()));
+                out.payload_as<SingleSubst2>().substitutes.push_back(uint16_t(subs->get(i).value()));
             }
             return true;
         }
@@ -99,7 +99,7 @@ bool read_multiple_subst(std::span<const uint8_t> data, CachedSubtable& out) {
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::MultipleSubst;
+    out.set_payload<MultipleSubst>(SubtableKind::MultipleSubst);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
 
@@ -107,8 +107,8 @@ bool read_multiple_subst(std::span<const uint8_t> data, CachedSubtable& out) {
     const auto offsets = Uints::at(data, 6, n, 2);
     if (!offsets.has_value() && n != 0) return false;
 
-    out.multiple.sequences.clear();
-    out.multiple.sequences.reserve(n);
+    out.payload_as<MultipleSubst>().sequences.clear();
+    out.payload_as<MultipleSubst>().sequences.reserve(n);
     for (size_t i = 0; i < n; ++i) {
         const size_t seq_at = offsets->get(i).value();
         if (seq_at >= data.size()) return false;
@@ -121,7 +121,7 @@ bool read_multiple_subst(std::span<const uint8_t> data, CachedSubtable& out) {
         std::vector<uint16_t> sequence;
         sequence.reserve(m);
         for (size_t k = 0; k < m; ++k) sequence.push_back(uint16_t(glyphs->get(k).value()));
-        out.multiple.sequences.push_back(std::move(sequence));
+        out.payload_as<MultipleSubst>().sequences.push_back(std::move(sequence));
     }
     return true;
 }
@@ -144,7 +144,7 @@ bool read_ligature_subst(std::span<const uint8_t> data, CachedSubtable& out,
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::LigatureSubst;
+    out.set_payload<LigatureSubst>(SubtableKind::LigatureSubst);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
 
@@ -156,8 +156,8 @@ bool read_ligature_subst(std::span<const uint8_t> data, CachedSubtable& out,
     const auto set_offsets = Uints::at(data, 6, n, 2);
     if (!set_offsets.has_value() && n != 0) return false;
 
-    out.ligature.sets.clear();
-    out.ligature.sets.reserve(n);
+    out.payload_as<LigatureSubst>().sets.clear();
+    out.payload_as<LigatureSubst>().sets.reserve(n);
     for (size_t i = 0; i < n; ++i) {
         const size_t set_at = set_offsets->get(i).value();
         if (set_at >= data.size()) return false;
@@ -193,7 +193,7 @@ bool read_ligature_subst(std::span<const uint8_t> data, CachedSubtable& out,
             }
             set.push_back(std::move(lig));
         }
-        out.ligature.sets.push_back(std::move(set));
+        out.payload_as<LigatureSubst>().sets.push_back(std::move(set));
     }
     return true;
 }
@@ -214,7 +214,7 @@ bool read_alternate_subst(std::span<const uint8_t> data, CachedSubtable& out) {
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::AlternateSubst;
+    out.set_payload<AlternateSubst>(SubtableKind::AlternateSubst);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
 
@@ -222,8 +222,8 @@ bool read_alternate_subst(std::span<const uint8_t> data, CachedSubtable& out) {
     const auto offsets = Uints::at(data, 6, n, 2);
     if (!offsets.has_value() && n != 0) return false;
 
-    out.alternate.sets.clear();
-    out.alternate.sets.reserve(n);
+    out.payload_as<AlternateSubst>().sets.clear();
+    out.payload_as<AlternateSubst>().sets.reserve(n);
     for (size_t i = 0; i < n; ++i) {
         const size_t set_at = offsets->get(i).value();
         if (set_at >= data.size()) return false;
@@ -236,7 +236,7 @@ bool read_alternate_subst(std::span<const uint8_t> data, CachedSubtable& out) {
         std::vector<uint16_t> set;
         set.reserve(m);
         for (size_t k = 0; k < m; ++k) set.push_back(uint16_t(glyphs->get(k).value()));
-        out.alternate.sets.push_back(std::move(set));
+        out.payload_as<AlternateSubst>().sets.push_back(std::move(set));
     }
     return true;
 }
@@ -257,7 +257,7 @@ bool read_reverse_chain_subst(std::span<const uint8_t> data, CachedSubtable& out
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::ReverseChainSubst;
+    out.set_payload<ReverseChainSubst>(SubtableKind::ReverseChainSubst);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
 
@@ -284,26 +284,26 @@ bool read_reverse_chain_subst(std::span<const uint8_t> data, CachedSubtable& out
     const auto subs = Uints::at(data, subs_at, covered, 2);
     if (!subs.has_value() && covered != 0) return false;
 
-    out.reverse.substitutes.clear();
-    out.reverse.substitutes.reserve(covered);
+    out.payload_as<ReverseChainSubst>().substitutes.clear();
+    out.payload_as<ReverseChainSubst>().substitutes.reserve(covered);
     for (size_t i = 0; i < covered; ++i) {
-        out.reverse.substitutes.push_back(uint16_t(subs->get(i).value()));
+        out.payload_as<ReverseChainSubst>().substitutes.push_back(uint16_t(subs->get(i).value()));
     }
     (void)sub_n;
 
-    out.reverse.backtrack.clear();
-    out.reverse.backtrack.reserve(back_n);
+    out.payload_as<ReverseChainSubst>().backtrack.clear();
+    out.payload_as<ReverseChainSubst>().backtrack.reserve(back_n);
     for (size_t i = 0; i < back_n; ++i) {
         const size_t at = back_offsets->get(i).value();
         if (at == 0 || at >= data.size()) return false;
-        out.reverse.backtrack.push_back(Coverage::new_(data.subspan(at)));
+        out.payload_as<ReverseChainSubst>().backtrack.push_back(Coverage::new_(data.subspan(at)));
     }
-    out.reverse.lookahead.clear();
-    out.reverse.lookahead.reserve(look_n);
+    out.payload_as<ReverseChainSubst>().lookahead.clear();
+    out.payload_as<ReverseChainSubst>().lookahead.reserve(look_n);
     for (size_t i = 0; i < look_n; ++i) {
         const size_t at = look_offsets->get(i).value();
         if (at == 0 || at >= data.size()) return false;
-        out.reverse.lookahead.push_back(Coverage::new_(data.subspan(at)));
+        out.payload_as<ReverseChainSubst>().lookahead.push_back(Coverage::new_(data.subspan(at)));
     }
     return true;
 }
@@ -328,20 +328,20 @@ bool read_single_pos(std::span<const uint8_t> data, CachedSubtable& out) {
 
     // Where the record data begins depends on the format.
     if (format->get(0).value() == 1) {
-        out.kind = SubtableKind::SinglePos1;
+        out.set_payload<SinglePos1>(SubtableKind::SinglePos1);
         out.coverage = Coverage::new_(data.subspan(cov_at));
         if (out.coverage.is_none()) return false;
-        out.single_pos1.value = ValueRecord{data, 6, vf};
+        out.payload_as<SinglePos1>().value = ValueRecord{data, 6, vf};
         return true;
     }
     if (format->get(0).value() == 2) {
         const auto value_count = Uints::at(data, 6, 1, 2);
         if (!value_count.has_value()) return false;
-        out.kind = SubtableKind::SinglePos2;
+        out.set_payload<SinglePos2>(SubtableKind::SinglePos2);
         out.coverage = Coverage::new_(data.subspan(cov_at));
         if (out.coverage.is_none()) return false;
-        out.single_pos2.values = ValueRecord{data, 8, vf};
-        out.single_pos2.count = value_count->get(0).value();
+        out.payload_as<SinglePos2>().values = ValueRecord{data, 8, vf};
+        out.payload_as<SinglePos2>().count = value_count->get(0).value();
         return true;
     }
     return false;
@@ -370,11 +370,11 @@ bool read_pair_pos(std::span<const uint8_t> data, CachedSubtable& out) {
         const auto set_count = Uints::at(data, 8, 1, 2);
         if (!set_count.has_value()) return false;
 
-        out.kind = SubtableKind::PairPos1;
+        out.set_payload<PairPos1>(SubtableKind::PairPos1);
         out.coverage = Coverage::new_(data.subspan(cov_at));
         if (out.coverage.is_none()) return false;
 
-        out.pair_pos1.pair_sets.clear();
+        out.payload_as<PairPos1>().pair_sets.clear();
         const size_t n = set_count->get(0).value();
         const auto offsets = Uints::at(data, 10, n, 2);
         if (!offsets.has_value() && n != 0) return false;
@@ -385,7 +385,7 @@ bool read_pair_pos(std::span<const uint8_t> data, CachedSubtable& out) {
         const size_t len2 = ValueRecord{{}, 0, f2}.byte_len();
         const size_t record_len = 2 + len1 + len2;
 
-        out.pair_pos1.pair_sets.reserve(n);
+        out.payload_as<PairPos1>().pair_sets.reserve(n);
         for (size_t i = 0; i < n; ++i) {
             std::vector<PairValue> set;
             const size_t set_at = offsets->get(i).value();
@@ -407,7 +407,7 @@ bool read_pair_pos(std::span<const uint8_t> data, CachedSubtable& out) {
                     }
                 }
             }
-            out.pair_pos1.pair_sets.push_back(std::move(set));
+            out.payload_as<PairPos1>().pair_sets.push_back(std::move(set));
         }
         return true;
     }
@@ -421,30 +421,30 @@ bool read_pair_pos(std::span<const uint8_t> data, CachedSubtable& out) {
             return false;
         }
 
-        out.kind = SubtableKind::PairPos2;
+        out.set_payload<PairPos2>(SubtableKind::PairPos2);
         out.coverage = Coverage::new_(data.subspan(cov_at));
         if (out.coverage.is_none()) return false;
 
         const size_t cd1_at = cd1->get(0).value();
         const size_t cd2_at = cd2->get(0).value();
         if (cd1_at != 0 && cd1_at < data.size()) {
-            out.pair_pos2.class_def1 = ClassDef::new_(data.subspan(cd1_at));
+            out.payload_as<PairPos2>().class_def1 = ClassDef::new_(data.subspan(cd1_at));
         }
         if (cd2_at != 0 && cd2_at < data.size()) {
-            out.pair_pos2.class_def2 = ClassDef::new_(data.subspan(cd2_at));
+            out.payload_as<PairPos2>().class_def2 = ClassDef::new_(data.subspan(cd2_at));
         }
-        out.pair_pos2.class1_count = uint16_t(c1->get(0).value());
-        out.pair_pos2.class2_count = uint16_t(c2->get(0).value());
-        out.pair_pos2.format1 = uint16_t(vf1->get(0).value());
-        out.pair_pos2.format2 = uint16_t(vf2->get(0).value());
-        out.pair_pos2.matrix_offset = 16;
+        out.payload_as<PairPos2>().class1_count = uint16_t(c1->get(0).value());
+        out.payload_as<PairPos2>().class2_count = uint16_t(c2->get(0).value());
+        out.payload_as<PairPos2>().format1 = uint16_t(vf1->get(0).value());
+        out.payload_as<PairPos2>().format2 = uint16_t(vf2->get(0).value());
+        out.payload_as<PairPos2>().matrix_offset = 16;
 
-        const size_t record_len = ValueRecord{{}, 0, out.pair_pos2.format1}.byte_len() +
-                                  ValueRecord{{}, 0, out.pair_pos2.format2}.byte_len();
-        const size_t needed = 16 + size_t(out.pair_pos2.class1_count) *
-                                       size_t(out.pair_pos2.class2_count) * record_len;
+        const size_t record_len = ValueRecord{{}, 0, out.payload_as<PairPos2>().format1}.byte_len() +
+                                  ValueRecord{{}, 0, out.payload_as<PairPos2>().format2}.byte_len();
+        const size_t needed = 16 + size_t(out.payload_as<PairPos2>().class1_count) *
+                                       size_t(out.payload_as<PairPos2>().class2_count) * record_len;
         if (needed <= data.size()) {
-            out.pair_pos2.matrix.assign(data.begin() + 16, data.begin() + needed);
+            out.payload_as<PairPos2>().matrix.assign(data.begin() + 16, data.begin() + needed);
         }
         return true;
     }
@@ -467,7 +467,7 @@ bool read_cursive_pos(std::span<const uint8_t> data, CachedSubtable& out) {
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::CursivePos;
+    out.set_payload<CursivePos>(SubtableKind::CursivePos);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
 
@@ -475,8 +475,8 @@ bool read_cursive_pos(std::span<const uint8_t> data, CachedSubtable& out) {
     const auto offsets = Uints::at(data, 6, n * 2, 2);
     if (!offsets.has_value() && n * 2 != 0) return false;
 
-    out.cursive_pos.anchors.clear();
-    out.cursive_pos.anchors.reserve(n);
+    out.payload_as<CursivePos>().anchors.clear();
+    out.payload_as<CursivePos>().anchors.reserve(n);
     for (size_t i = 0; i < n; ++i) {
         CursivePos::EntryExit record;
         const uint32_t entry_at = offsets->get(i * 2).value();
@@ -487,7 +487,7 @@ bool read_cursive_pos(std::span<const uint8_t> data, CachedSubtable& out) {
         if (exit_at != 0 && exit_at < data.size()) {
             record.exit = resolve_anchor(data, exit_at);
         }
-        out.cursive_pos.anchors.push_back(std::move(record));
+        out.payload_as<CursivePos>().anchors.push_back(std::move(record));
     }
     return true;
 }
@@ -518,17 +518,17 @@ bool read_mark_base_pos(std::span<const uint8_t> data, CachedSubtable& out) {
         return false;
     }
 
-    out.kind = SubtableKind::MarkBasePos;
+    out.set_payload<MarkBasePos>(SubtableKind::MarkBasePos);
     out.coverage = Coverage::new_(data.subspan(mark_cov_at));
     if (out.coverage.is_none()) return false;
-    out.mark_base.base_coverage = Coverage::new_(data.subspan(base_cov_at));
+    out.payload_as<MarkBasePos>().base_coverage = Coverage::new_(data.subspan(base_cov_at));
 
     const auto marks_data = data.subspan(marks_at);
     if (const auto count = Uints::at(marks_data, 0, 1, 2); count.has_value()) {
-        out.mark_base.marks.data = marks_data;
-        out.mark_base.marks.count = count->get(0).value();
+        out.payload_as<MarkBasePos>().marks.data = marks_data;
+        out.payload_as<MarkBasePos>().marks.count = count->get(0).value();
     }
-    out.mark_base.bases =
+    out.payload_as<MarkBasePos>().bases =
         anchor_rows_read(data.subspan(bases_at), 2, uint16_t(class_count->get(0).value()), 2);
     return true;
 }
@@ -558,19 +558,19 @@ bool read_mark_lig_pos(std::span<const uint8_t> data, CachedSubtable& out) {
         return false;
     }
 
-    out.kind = SubtableKind::MarkLigPos;
+    out.set_payload<MarkLigPos>(SubtableKind::MarkLigPos);
     out.coverage = Coverage::new_(data.subspan(mark_cov_at));
     if (out.coverage.is_none()) return false;
-    out.mark_lig.ligature_coverage = Coverage::new_(data.subspan(lig_cov_at));
-    out.mark_lig.mark_class_count = uint16_t(class_count->get(0).value());
+    out.payload_as<MarkLigPos>().ligature_coverage = Coverage::new_(data.subspan(lig_cov_at));
+    out.payload_as<MarkLigPos>().mark_class_count = uint16_t(class_count->get(0).value());
 
     const auto marks_data = data.subspan(marks_at);
     if (const auto count = Uints::at(marks_data, 0, 1, 2); count.has_value()) {
-        out.mark_lig.marks.data = marks_data;
-        out.mark_lig.marks.count = count->get(0).value();
+        out.payload_as<MarkLigPos>().marks.data = marks_data;
+        out.payload_as<MarkLigPos>().marks.count = count->get(0).value();
     }
-    out.mark_lig.ligature_data = data.subspan(ligs_at);
-    out.mark_lig.ligature_offsets_at = 2;
+    out.payload_as<MarkLigPos>().ligature_data = data.subspan(ligs_at);
+    out.payload_as<MarkLigPos>().ligature_offsets_at = 2;
     return true;
 }
 
@@ -599,17 +599,17 @@ bool read_mark_mark_pos(std::span<const uint8_t> data, CachedSubtable& out) {
         return false;
     }
 
-    out.kind = SubtableKind::MarkMarkPos;
+    out.set_payload<MarkMarkPos>(SubtableKind::MarkMarkPos);
     out.coverage = Coverage::new_(data.subspan(m1_at));
     if (out.coverage.is_none()) return false;
-    out.mark_mark.mark2_coverage = Coverage::new_(data.subspan(m2_at));
+    out.payload_as<MarkMarkPos>().mark2_coverage = Coverage::new_(data.subspan(m2_at));
 
     const auto marks1_data = data.subspan(arr1_at);
     if (const auto count = Uints::at(marks1_data, 0, 1, 2); count.has_value()) {
-        out.mark_mark.marks1.data = marks1_data;
-        out.mark_mark.marks1.count = count->get(0).value();
+        out.payload_as<MarkMarkPos>().marks1.data = marks1_data;
+        out.payload_as<MarkMarkPos>().marks1.count = count->get(0).value();
     }
-    out.mark_mark.marks2 =
+    out.payload_as<MarkMarkPos>().marks2 =
         anchor_rows_read(data.subspan(arr2_at), 2, uint16_t(class_count->get(0).value()), 2);
     return true;
 }
@@ -629,13 +629,13 @@ bool read_sequence_context_1(std::span<const uint8_t> data, CachedSubtable& out,
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::ChainContextRules;
+    out.set_payload<ChainContextRules>(SubtableKind::ChainContextRules);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
-    out.chain_rules.layout = RuleLayout{false, 2};
-    out.chain_rules.uses_classes = false;
-    read_rule_sets(data, set_count->get(0).value(), out.chain_rules.layout, 2, 6,
-                   out.chain_rules.rule_sets, budget);
+    out.payload_as<ChainContextRules>().layout = RuleLayout{false, 2};
+    out.payload_as<ChainContextRules>().uses_classes = false;
+    read_rule_sets(data, set_count->get(0).value(), out.payload_as<ChainContextRules>().layout, 2, 6,
+                   out.payload_as<ChainContextRules>().rule_sets, budget);
     return true;
 }
 
@@ -651,13 +651,13 @@ bool read_chained_sequence_context_1(std::span<const uint8_t> data, CachedSubtab
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::ChainContextRules;
+    out.set_payload<ChainContextRules>(SubtableKind::ChainContextRules);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
-    out.chain_rules.layout = RuleLayout{true, 2};
-    out.chain_rules.uses_classes = false;
-    read_rule_sets(data, set_count->get(0).value(), out.chain_rules.layout, 2, 6,
-                   out.chain_rules.rule_sets, budget);
+    out.payload_as<ChainContextRules>().layout = RuleLayout{true, 2};
+    out.payload_as<ChainContextRules>().uses_classes = false;
+    read_rule_sets(data, set_count->get(0).value(), out.payload_as<ChainContextRules>().layout, 2, 6,
+                   out.payload_as<ChainContextRules>().rule_sets, budget);
     return true;
 }
 
@@ -677,16 +677,16 @@ bool read_sequence_context_2(std::span<const uint8_t> data, CachedSubtable& out,
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::ChainContextRules;
+    out.set_payload<ChainContextRules>(SubtableKind::ChainContextRules);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
-    out.chain_rules.layout = RuleLayout{false, 2};
-    out.chain_rules.uses_classes = true;
+    out.payload_as<ChainContextRules>().layout = RuleLayout{false, 2};
+    out.payload_as<ChainContextRules>().uses_classes = true;
     if (const size_t cd_at = class_def_offset->get(0).value(); cd_at != 0 && cd_at < data.size()) {
-        out.chain_rules.input_class = ClassDef::new_(data.subspan(cd_at));
+        out.payload_as<ChainContextRules>().input_class = ClassDef::new_(data.subspan(cd_at));
     }
-    read_rule_sets(data, set_count->get(0).value(), out.chain_rules.layout, 2, 8,
-                   out.chain_rules.rule_sets, budget);
+    read_rule_sets(data, set_count->get(0).value(), out.payload_as<ChainContextRules>().layout, 2, 8,
+                   out.payload_as<ChainContextRules>().rule_sets, budget);
     return true;
 }
 
@@ -708,22 +708,22 @@ bool read_chained_sequence_context_2(std::span<const uint8_t> data, CachedSubtab
     const size_t cov_at = coverage_offset->get(0).value();
     if (cov_at >= data.size()) return false;
 
-    out.kind = SubtableKind::ChainContextRules;
+    out.set_payload<ChainContextRules>(SubtableKind::ChainContextRules);
     out.coverage = Coverage::new_(data.subspan(cov_at));
     if (out.coverage.is_none()) return false;
-    out.chain_rules.layout = RuleLayout{true, 2};
-    out.chain_rules.uses_classes = true;
+    out.payload_as<ChainContextRules>().layout = RuleLayout{true, 2};
+    out.payload_as<ChainContextRules>().uses_classes = true;
     if (const size_t at = backtrack_cd->get(0).value(); at != 0 && at < data.size()) {
-        out.chain_rules.backtrack_class = ClassDef::new_(data.subspan(at));
+        out.payload_as<ChainContextRules>().backtrack_class = ClassDef::new_(data.subspan(at));
     }
     if (const size_t at = input_cd->get(0).value(); at != 0 && at < data.size()) {
-        out.chain_rules.input_class = ClassDef::new_(data.subspan(at));
+        out.payload_as<ChainContextRules>().input_class = ClassDef::new_(data.subspan(at));
     }
     if (const size_t at = lookahead_cd->get(0).value(); at != 0 && at < data.size()) {
-        out.chain_rules.lookahead_class = ClassDef::new_(data.subspan(at));
+        out.payload_as<ChainContextRules>().lookahead_class = ClassDef::new_(data.subspan(at));
     }
-    read_rule_sets(data, set_count->get(0).value(), out.chain_rules.layout, 2, 12,
-                   out.chain_rules.rule_sets, budget);
+    read_rule_sets(data, set_count->get(0).value(), out.payload_as<ChainContextRules>().layout, 2, 12,
+                   out.payload_as<ChainContextRules>().rule_sets, budget);
     return true;
 }
 
@@ -736,25 +736,25 @@ bool read_sequence_context_3(std::span<const uint8_t> data, CachedSubtable& out)
     const auto record_count = Uints::at(data, 4, 1, 2);
     if (!glyph_count.has_value() || !record_count.has_value()) return false;
 
-    out.kind = SubtableKind::ChainContextCoverage;
-    out.chain_coverage.chained = false;
+    out.set_payload<ChainContextCoverage>(SubtableKind::ChainContextCoverage);
+    out.payload_as<ChainContextCoverage>().chained = false;
     auto coverages = read_coverage_list(data, 2);
     // The first coverage is the subtable's own; the rest are the inputs after it.
     if (coverages.empty()) return false;
     out.coverage = coverages.front();
-    out.chain_coverage.inputs.assign(coverages.begin() + 1, coverages.end());
+    out.payload_as<ChainContextCoverage>().inputs.assign(coverages.begin() + 1, coverages.end());
 
     const size_t gc = glyph_count->get(0).value();
     const size_t rc = record_count->get(0).value();
     const size_t records_at = 6 + gc * 2;
-    out.chain_coverage.records.clear();
+    out.payload_as<ChainContextCoverage>().records.clear();
     for (size_t i = 0; i < rc; ++i) {
         const auto rec = Uints::at(data, records_at + i * 4, 2, 2);
         if (!rec.has_value()) break;
         SequenceLookupRecord record;
         record.sequence_index = uint16_t(rec->get(0).value());
         record.lookup_list_index = uint16_t(rec->get(1).value());
-        out.chain_coverage.records.push_back(record);
+        out.payload_as<ChainContextCoverage>().records.push_back(record);
     }
     return true;
 }
@@ -793,22 +793,22 @@ bool read_chained_sequence_context_3(std::span<const uint8_t> data, CachedSubtab
     const size_t rc = record_count->get(0).value();
     at += 2;
 
-    out.kind = SubtableKind::ChainContextCoverage;
-    out.chain_coverage.chained = true;
-    out.chain_coverage.backtrack = std::move(backtrack);
-    out.chain_coverage.lookahead = std::move(lookahead);
+    out.set_payload<ChainContextCoverage>(SubtableKind::ChainContextCoverage);
+    out.payload_as<ChainContextCoverage>().chained = true;
+    out.payload_as<ChainContextCoverage>().backtrack = std::move(backtrack);
+    out.payload_as<ChainContextCoverage>().lookahead = std::move(lookahead);
     if (inputs.empty()) return false;
     out.coverage = inputs.front();
-    out.chain_coverage.inputs.assign(inputs.begin() + 1, inputs.end());
+    out.payload_as<ChainContextCoverage>().inputs.assign(inputs.begin() + 1, inputs.end());
 
-    out.chain_coverage.records.clear();
+    out.payload_as<ChainContextCoverage>().records.clear();
     for (size_t i = 0; i < rc; ++i) {
         const auto rec = Uints::at(data, at + i * 4, 2, 2);
         if (!rec.has_value()) break;
         SequenceLookupRecord record;
         record.sequence_index = uint16_t(rec->get(0).value());
         record.lookup_list_index = uint16_t(rec->get(1).value());
-        out.chain_coverage.records.push_back(record);
+        out.payload_as<ChainContextCoverage>().records.push_back(record);
     }
     return true;
 }

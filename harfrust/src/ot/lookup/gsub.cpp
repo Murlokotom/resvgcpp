@@ -10,6 +10,7 @@
 namespace harfrust::ot {
 
 bool CachedSubtable::apply_alternate_subst(ApplyContext& ctx, uint32_t index) const {
+    const AlternateSubst& alternate = payload_as<AlternateSubst>();
     if (index >= alternate.sets.size()) return false;
     const std::vector<uint16_t>& alternates = alternate.sets[index];
     if (alternates.empty()) return false;
@@ -39,6 +40,7 @@ bool CachedSubtable::apply_alternate_subst(ApplyContext& ctx, uint32_t index) co
 
 
 bool CachedSubtable::apply_reverse_chain_subst(ApplyContext& ctx, uint32_t index) const {
+    const ReverseChainSubst& reverse = payload_as<ReverseChainSubst>();
     // Reverse chaining lookups can't be nested.
     if (ctx.nesting_level_left != MAX_NESTING_LEVEL) return false;
     if (index >= reverse.substitutes.size()) return false;
@@ -58,14 +60,14 @@ bool CachedSubtable::apply_reverse_chain_subst(ApplyContext& ctx, uint32_t index
 
     // `match_backtrack`/`match_lookahead` give the predicate the *index* into
     // the coverage array as `glyph_data`, and `covered_at` looks that up.
-    MatchFn back_fn = [this](GlyphInfo& info, uint32_t at) {
+    MatchFn back_fn = [&reverse](GlyphInfo& info, uint32_t at) {
         if (at >= reverse.backtrack.size()) return false;
         return reverse.backtrack[at].covers(info.glyph_id);
     };
     std::vector<uint32_t> back_indices(reverse.backtrack.size());
     for (size_t i = 0; i < back_indices.size(); ++i) back_indices[i] = uint32_t(i);
 
-    MatchFn look_fn = [this](GlyphInfo& info, uint32_t at) {
+    MatchFn look_fn = [&reverse](GlyphInfo& info, uint32_t at) {
         if (at >= reverse.lookahead.size()) return false;
         return reverse.lookahead[at].covers(info.glyph_id);
     };
@@ -92,6 +94,7 @@ bool CachedSubtable::apply_reverse_chain_subst(ApplyContext& ctx, uint32_t index
 
 
 bool CachedSubtable::apply_multiple_subst(ApplyContext& ctx, uint32_t index) const {
+    const MultipleSubst& multiple = payload_as<MultipleSubst>();
     if (index >= multiple.sequences.size()) return false;
     const std::vector<uint16_t>& substitutes = multiple.sequences[index];
 
@@ -130,6 +133,7 @@ bool CachedSubtable::apply_multiple_subst(ApplyContext& ctx, uint32_t index) con
 
 
 bool CachedSubtable::apply_ligature_subst(ApplyContext& ctx, uint32_t index) const {
+    const LigatureSubst& ligature = payload_as<LigatureSubst>();
     if (index >= ligature.sets.size()) return false;
     const std::vector<Ligature>& set = ligature.sets[index];
 

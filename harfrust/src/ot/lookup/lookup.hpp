@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <variant>
 #include <span>
 #include <vector>
 
@@ -323,7 +324,20 @@ struct SecondGlyph {
     uint32_t glyph = 0;
 };
 
+/// Port of `CachedSubtableKind`'s variants: exactly the payload types, in the
+/// order `SubtableKind` lists them.
+using SubtablePayload =
+    std::variant<SingleSubst1, SingleSubst2, MultipleSubst, LigatureSubst, AlternateSubst,
+                 ReverseChainSubst, SinglePos1, SinglePos2, PairPos1, PairPos2, CursivePos,
+                 MarkBasePos, MarkLigPos, MarkMarkPos, ChainContextRules, ChainContextCoverage>;
+
 /// Port of `CachedSubtable`.
+///
+/// C++ deviation: upstream is `enum CachedSubtableKind { Single(SingleSubst1),
+/// ... }`, so only one payload exists at a time. The port had every payload as a
+/// member, which cost 1656 bytes per subtable (`sizeof` measured) and 103 MiB for
+/// one 65535-subtable lookup. `std::variant` restores upstream's shape: one
+/// payload, and `payload<T>()` replaces the old `sub.field` spelling.
 class CachedSubtable {
 public:
     SubtableKind kind = SubtableKind::SingleSubst1;
@@ -332,38 +346,26 @@ public:
     /// The coverage of the glyph that a match starts at.
     Coverage coverage;
 
-    /// Format-1 payload.
-    SingleSubst1 single1;
-    /// Format-2 payload.
-    SingleSubst2 single2;
-    /// MultipleSubst payload.
-    MultipleSubst multiple;
-    /// LigatureSubst payload.
-    LigatureSubst ligature;
-    /// AlternateSubst payload.
-    AlternateSubst alternate;
-    /// ReverseChainSubst payload.
-    ReverseChainSubst reverse;
-    /// SinglePos (format 1) payload.
-    SinglePos1 single_pos1;
-    /// SinglePos (format 2) payload.
-    SinglePos2 single_pos2;
-    /// PairPos (format 1) payload.
-    PairPos1 pair_pos1;
-    /// PairPos (format 2) payload.
-    PairPos2 pair_pos2;
-    /// CursivePos payload.
-    CursivePos cursive_pos;
-    /// MarkBasePos payload.
-    MarkBasePos mark_base;
-    /// MarkLigPos payload.
-    MarkLigPos mark_lig;
-    /// MarkMarkPos payload.
-    MarkMarkPos mark_mark;
-    /// ChainContextRules payload.
-    ChainContextRules chain_rules;
-    /// ChainContextCoverage payload.
-    ChainContextCoverage chain_coverage;
+    /// The one payload this subtable carries, selected by `kind`.
+    SubtablePayload payload;
+
+    /// The payload as `T`. The caller must have checked `kind` first, which is
+    /// exactly the invariant upstream's `match` encodes.
+    template <typename T>
+    [[nodiscard]] const T& payload_as() const {
+        return std::get<T>(payload);
+    }
+    template <typename T>
+    [[nodiscard]] T& payload_as() {
+        return std::get<T>(payload);
+    }
+
+    /// Sets the payload and its `kind` together, so they cannot disagree.
+    template <typename T>
+    void set_payload(SubtableKind k) {
+        kind = k;
+        payload.emplace<T>();
+    }
 
     /// Port of `coverage_index`.
     [[nodiscard]] std::optional<uint32_t> coverage_index(uint32_t glyph) const {

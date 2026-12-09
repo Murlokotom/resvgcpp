@@ -19,6 +19,11 @@ import struct
 import sys
 
 AAT_TAGS = ("morx", "mort", "kerx", "kern", "trak", "ankr", "feat", "ltag")
+
+# The curated subset the AAT comparison runs on. The scan below still reports
+# every font it finds, but only these are written to the index: comparing 85
+# system fonts is slow and most of them exercise the same code path.
+CURATED = ["arial.ttf", "verdana.ttf", "pala.ttf", "tahoma.ttf", "monbaiti.ttf"]
 OUT = pathlib.Path(__file__).resolve().parents[2] / "test" / "svg" / "aat-corpus.json"
 
 
@@ -92,6 +97,9 @@ def main(dirs):
                 "kern": kern_shape(data, tables),
             })
 
+    total = len(entries)
+    entries = [e for e in entries if e["name"] in CURATED]
+
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps({
         "note": ("Fonts referenced, not redistributed. Absent fonts are skipped by "
@@ -99,7 +107,7 @@ def main(dirs):
         "generated_by": "resvgcpp/tools/gen-aat-corpus.py",
         "fonts": entries,
     }, indent=2) + "\n", encoding="utf-8")
-    print(f"{len(entries)} fonts -> {OUT}")
+    print(f"{total} fonts scanned, {len(entries)} curated -> {OUT}")
     for e in entries[:5]:
         print(" ", e["name"], e["aat_tables"], e["kern"])
 

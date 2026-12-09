@@ -278,6 +278,7 @@ std::optional<Anchor> anchor_rows_get(const AnchorRows& rows, size_t row, size_t
 /// mark class count, mark array offset, base array offset.
 
 bool CachedSubtable::apply_single_pos1(ApplyContext& ctx) const {
+    const SinglePos1& single_pos1 = payload_as<SinglePos1>();
     apply_value(ctx, ctx.buffer->idx(), single_pos1.value);
     ctx.buffer->set_idx(ctx.buffer->idx() + 1);
     return true;
@@ -285,6 +286,7 @@ bool CachedSubtable::apply_single_pos1(ApplyContext& ctx) const {
 
 
 bool CachedSubtable::apply_single_pos2(ApplyContext& ctx, uint32_t index) const {
+    const SinglePos2& single_pos2 = payload_as<SinglePos2>();
     // A glyph covered past the end of the values has none.
     if (index >= single_pos2.count) return false;
     ValueRecord value = single_pos2.values;
@@ -297,6 +299,7 @@ bool CachedSubtable::apply_single_pos2(ApplyContext& ctx, uint32_t index) const 
 
 bool CachedSubtable::apply_pair_pos1(ApplyContext& ctx, uint32_t index,
                                      SecondGlyph& second) const {
+    const PairPos1& pair_pos1 = payload_as<PairPos1>();
     if (index >= pair_pos1.pair_sets.size()) return false;
 
     search_second_glyph(ctx, second);
@@ -326,6 +329,7 @@ bool CachedSubtable::apply_pair_pos1(ApplyContext& ctx, uint32_t index,
 
 
 bool CachedSubtable::apply_cursive_pos(ApplyContext& ctx, uint32_t index) const {
+    const CursivePos& cursive_pos = payload_as<CursivePos>();
     if (size_t(index) >= cursive_pos.anchors.size()) return false;
     const CursivePos::EntryExit& this_record = cursive_pos.anchors[index];
     if (!this_record.entry.has_value()) return false;
@@ -608,6 +612,7 @@ std::optional<size_t> find_mark_base(ApplyContext& ctx, bool (*accept)(const Buf
 
 
 bool CachedSubtable::apply_mark_base_pos(ApplyContext& ctx, uint32_t index) const {
+    const MarkBasePos& mark_base = payload_as<MarkBasePos>();
     const size_t mark_index = index;
     const auto base_pos = find_mark_base(ctx, accept_base, mark_base.base_coverage);
     if (!base_pos.has_value()) return false;
@@ -630,6 +635,7 @@ bool CachedSubtable::apply_mark_base_pos(ApplyContext& ctx, uint32_t index) cons
 
 
 bool CachedSubtable::apply_mark_lig_pos(ApplyContext& ctx, uint32_t index) const {
+    const MarkLigPos& mark_lig = payload_as<MarkLigPos>();
     const size_t mark_index = index;
     const auto lig_pos = find_mark_base(ctx, accept_ligature, mark_lig.ligature_coverage);
     if (!lig_pos.has_value()) return false;
@@ -679,6 +685,7 @@ bool CachedSubtable::apply_mark_lig_pos(ApplyContext& ctx, uint32_t index) const
 
 
 bool CachedSubtable::apply_mark_mark_pos(ApplyContext& ctx, uint32_t index) const {
+    const MarkMarkPos& mark_mark = payload_as<MarkMarkPos>();
     const size_t mark1_index = index;
     // Search back for a mark, stopping at the first glyph that isn't one.
     const uint32_t saved_props = ctx.lookup_props;
@@ -727,6 +734,7 @@ bool CachedSubtable::apply_mark_mark_pos(ApplyContext& ctx, uint32_t index) cons
 /// backtrack for a chained rule, and apply the lookup records.
 
 bool CachedSubtable::apply_pair_pos2(ApplyContext& ctx, SecondGlyph& second) const {
+    const PairPos2& pair_pos2 = payload_as<PairPos2>();
     const GlyphInfo* cur = ctx.buffer->cur(0);
     if (!cur) return false;
     const uint32_t first = cur->glyph_id;
