@@ -247,16 +247,20 @@ public:
 
     /// Port of `ExtendedStateTable::class`: a glyph's class, with the deleted
     /// glyph handled before the lookup as upstream does.
+    ///
+    /// The reserved class values are `class::END_OF_TEXT = 0`,
+    /// `class::OUT_OF_BOUNDS = 1` and `class::DELETED_GLYPH = 2`; a machine's
+    /// real classes start at 3.
     std::optional<uint16_t> class_of(uint32_t glyph) const {
         if (glyph > 0xFFFF) return std::nullopt;
-        if (glyph == 0xFFFF) return 0x1FE;  // class::DELETED_GLYPH
+        if (glyph == 0xFFFF) return 2;  // class::DELETED_GLYPH
         return class_table_.value_u16(uint16_t(glyph));
     }
 
     /// Port of `ExtendedStateTable::entry`.
     std::optional<StateEntry> entry(int32_t state, uint16_t klass) const {
         size_t cls = klass;
-        if (cls >= n_classes_) cls = 0x1FF;  // class::OUT_OF_BOUNDS
+        if (cls >= n_classes_) cls = 1;  // class::OUT_OF_BOUNDS
         if (state < 0) return std::nullopt;
 
         const size_t state_ix = size_t(state) * n_classes_ + cls;
@@ -325,12 +329,23 @@ public:
 
     [[nodiscard]] size_t n_classes() const { return n_classes_; }
 
-    /// Port of `LegacyStateTableParts::class`.
-    std::optional<uint16_t> class_of(uint32_t glyph) const {
+    /// Port of `StateTable::class`.
+    ///
+    /// The class table is a `ClassSubtable`: `first_glyph(u16)`, `n_glyphs(u16)`
+    /// and then one byte per glyph. A glyph below `first_glyph` or past the
+    /// array is *out of bounds* (error), not class 0 - the caller's fallback
+    /// decides what an out-of-bounds glyph means.
+    std::optional<uint8_t> class_of(uint32_t glyph) const {
         if (glyph > 0xFFFF) return std::nullopt;
-        if (glyph == 0xFFFF) return 0x1FE;
-        const auto v = data_.read_u8(class_offset_ + size_t(glyph));
-        return v.has_value() ? std::optional<uint16_t>(uint16_t(*v)) : std::nullopt;
+        if (glyph == 0xFFFF) return 2;  // class::DELETED_GLYPH
+
+        const auto first_glyph = data_.read_u16(class_offset_);
+        const auto n_glyphs = data_.read_u16(class_offset_ + 2);
+        if (!first_glyph.has_value() || !n_glyphs.has_value()) return std::nullopt;
+        if (glyph < *first_glyph) return std::nullopt;
+        const uint32_t ix = glyph - *first_glyph;
+        if (ix >= *n_glyphs) return std::nullopt;
+        return data_.read_u8(class_offset_ + 4 + size_t(ix));
     }
 
     /// Port of the legacy `StateTable::entry`.
@@ -345,7 +360,7 @@ public:
     /// Apple's pre-initial states, so a negative state reads those bytes.
     std::optional<StateEntry> entry(int32_t state, uint8_t klass) const {
         size_t cls = klass;
-        if (cls >= n_classes_) cls = 0x1FF;  // class::OUT_OF_BOUNDS
+        if (cls >= n_classes_) cls = 1;  // class::OUT_OF_BOUNDS
 
         int64_t entry_ix = 0;
         if (state >= 0) {

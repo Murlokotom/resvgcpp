@@ -47,7 +47,7 @@ using ClassCache = MappingCache;
     if (const auto klass = cache.get(glyph); klass.has_value()) {
         return uint16_t(*klass);
     }
-    const auto klass = lookup(glyph).value_or(0x1FF);  // class::OUT_OF_BOUNDS
+    const auto klass = lookup(glyph).value_or(1);  // class::OUT_OF_BOUNDS
     cache.set(glyph, klass);
     return klass;
 }

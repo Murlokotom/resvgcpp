@@ -23,12 +23,21 @@ inline constexpr uint32_t DELETED_GLYPH = 0xFFFF;
 /// Port of `START_OF_TEXT`, the state machine's entry state.
 inline constexpr int32_t START_OF_TEXT = 0;
 
-/// Port of the AAT `class` constants the state machines use. `DELETED_GLYPH` is
-/// spelled differently here because a glyph id of the same name is in scope.
+/// Port of the AAT `class` constants the state machines use.
+///
+/// These are the three *reserved* class values, and they are 0, 1 and 2 - not
+/// the `0xFFFF`/`0x1FF` sentinels the port used at first. Apple's tables reserve
+/// the first three columns for end-of-text, out-of-bounds and deleted glyphs, so
+/// a machine's real classes start at 3. Using a large sentinel made every
+/// out-of-bounds lookup read a column past the state array, which read as "no
+/// entry" instead of the reserved row.
+///
+/// `DELETED_GLYPH` is spelled `DELETED_CLASS` here because a glyph id of the same
+/// name is in scope.
 namespace class_ {
-inline constexpr uint16_t END_OF_TEXT = 0xFFFF;
-inline constexpr uint16_t OUT_OF_BOUNDS = 0x1FF;
-inline constexpr uint16_t DELETED_CLASS = DELETED_CLASS_VALUE;
+inline constexpr uint8_t END_OF_TEXT = 0;
+inline constexpr uint8_t OUT_OF_BOUNDS = 1;
+inline constexpr uint8_t DELETED_CLASS = 2;
 } // namespace class_
 
 /// Port of `FEATURE_NONE`.
